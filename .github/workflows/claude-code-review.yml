@@ -116,9 +116,68 @@ jobs:
 
           echo "Collected $(wc -l < "$stale" | tr -d ' ') stale comment(s) to collapse."
 
+      # bubblewrap and socat back Claude Code's Bash sandbox; the profile lets bwrap
+      # create user namespaces on Ubuntu 24.04. [TECHOPS-1044]
+      - name: Set up the Claude Code sandbox
+        id: sandbox
+        run: |
+          for _ in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+            sleep 5
+          done
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            echo "::error::bubblewrap or socat did not install after 3 attempts"
+            exit 1
+          fi
+          sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+          sudo systemctl reload apparmor
+          # Ubuntu 26.04 ships bwrap-userns-restrict, which overrides the profile above (claude-code#105194).
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          if bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user cat /proc/self/attr/current | grep -q unpriv_bwrap; then
+            echo "::error::bwrap is still confined by unpriv_bwrap; the Claude sandbox cannot start"; exit 1
+          fi
+          # Read by the action as user settings and by Claude Code as --settings, which outranks
+          # a repo's .claude/settings.json.
+          cat > "$RUNNER_TEMP/claude-sandbox-settings.json" <<EOF
+          {
+            "permissions": { "defaultMode": "default" },
+            "sandbox": {
+              "enabled": true,
+              "autoAllowBashIfSandboxed": false,
+              "allowUnsandboxedCommands": false,
+              "failIfUnavailable": true,
+              "network": {
+                "strictAllowlist": true,
+                "allowedDomains": ["github.com", "api.github.com"]
+              },
+              "filesystem": {
+                "denyRead": ["$RUNNER_TEMP/claude-workload-identity"]
+              },
+              "credentials": {
+                "envVars": [
+                  { "name": "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "mode": "deny" },
+                  { "name": "ACTIONS_ID_TOKEN_REQUEST_URL", "mode": "deny" }
+                ]
+              }
+            }
+          }
+          EOF
+
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@6d5ae526d25ce88daa2200be073e1a373167f064 # v1.0.265
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
         with:
           # Claude API auth through workload identity federation; the reasoning is on the
           # same inputs in claude.yml. Keep these IDs identical across the three Claude
@@ -127,6 +186,8 @@ jobs:
           anthropic_organization_id: eead731b-3597-46ca-8e5f-75c5956bb781
           anthropic_federation_rule_id: fdrl_019Z4pCgENxpcyqV8Fm76RW4
           anthropic_service_account_id: svac_01AzJbNCHk8R4Na66HtSLxVS
+          # From the setup step; a file path also keeps the action out of auto mode. [TECHOPS-1044]
+          settings: ${{ runner.temp }}/claude-sandbox-settings.json
           allowed_bots: ${{ inputs.allowed_bots }}
           # Enable CI tools by granting actions:read permission to Claude
           # This activates mcp__github_ci__* tools for checking workflow runs and test results
@@ -262,6 +323,10 @@ jobs:
             --allowedTools "Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,mcp__github_inline_comment__create_inline_comment,mcp__github_ci__get_ci_status,mcp__github_ci__get_workflow_run_details"
             --disallowedTools "Read(//proc/**),Read(/${{ runner.temp }}/claude-workload-identity/**)"
             --model ${{ inputs.model }}
+            --settings ${{ runner.temp }}/claude-sandbox-settings.json
+        env:
+          # Also strips credentials from hooks and MCP servers. [TECHOPS-1044]
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
 
       # Runs only when the review above succeeded, so a failed run leaves the
       # previous review expanded and readable.

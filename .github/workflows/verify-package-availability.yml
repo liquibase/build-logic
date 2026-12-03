@@ -97,9 +97,10 @@ jobs:
           fi
 
       - name: Get the liquibase-package-deploy-status-webhook secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: liquibase-package-deploy-status-webhook
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBASE_PACKAGE_DEPLOY_STATUS_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Send Slack Notification
@@ -196,9 +197,10 @@ jobs:
             echo "status_message=DEB package v$LATEST_VERSION is not yet available in S3" >> $GITHUB_OUTPUT
           fi
       - name: Get the liquibase-package-deploy-status-webhook secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: liquibase-package-deploy-status-webhook
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBASE_PACKAGE_DEPLOY_STATUS_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Send Slack Notification
@@ -233,9 +235,10 @@ jobs:
           fi
 
       - name: Get the liquibase-package-deploy-status-webhook secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: liquibase-package-deploy-status-webhook
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBASE_PACKAGE_DEPLOY_STATUS_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Send Slack Notification

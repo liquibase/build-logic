@@ -38,13 +38,12 @@ jobs:
       - name: Checkout caller repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Get the dockerhub secret from vault
+      - name: Get the Docker Hub README credentials from vault
         uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          group: dockerhub
-          caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCKERHUB_BUILD_LOGIC_ROLE_ARN }}
+          group: dockerhub-readme
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCKERHUB_README_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
-          role: vault-grouped-dockerhub-2
 
       - name: Decode DOCKERHUB_USERNAME
         env:

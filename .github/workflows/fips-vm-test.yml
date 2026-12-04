@@ -247,6 +247,7 @@ jobs:
         uses: ./.github/actions/setup-aws-vault
         with:
           group: pro-license
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_PRO_LICENSE_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
           role: vault-grouped-pro-license-6
 

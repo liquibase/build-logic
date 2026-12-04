@@ -34,9 +34,10 @@ jobs:
       VERSION_INPUT: ${{ github.event.inputs.version_number_for_3p_fossa_report_generation }}
     steps:
       - name: Get the GitHub token from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: liquibot-github-pat
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
           role: vault-grouped-liquibot-github-pat-11
 
@@ -104,9 +105,10 @@ jobs:
     needs: wait-for-fossa-report-generation
     steps:
       - name: Get the cloudflare-r2 secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: cloudflare-r2
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_R2_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
           role: vault-grouped-cloudflare-r2-4
 
@@ -208,9 +210,10 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Get the GitHub token from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: liquibot-github-pat
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
           role: vault-grouped-liquibot-github-pat-11
 

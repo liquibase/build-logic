@@ -26,9 +26,10 @@ jobs:
 
       - name: Get the pro-license secret from vault
         if: env.IS_FORK_PR != 'true'
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: pro-license
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_PRO_LICENSE_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Start database container # Start the database container using Docker Compose

@@ -28,9 +28,10 @@ jobs:
           ref: ${{ github.ref }}
 
       - name: Get the fossa secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: fossa
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_FOSSA_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
           role: vault-grouped-fossa-2
 
@@ -94,9 +95,10 @@ jobs:
 
       - name: Get the cloudflare-r2 secret from vault
         if: inputs.version_number_for_3p_fossa_report_generation != ''
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@2003fece51886ec69cda3df1cb4520b3ceeb2e0c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: cloudflare-r2
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_R2_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Upload 3rd Party report to R2

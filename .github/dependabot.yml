@@ -7,6 +7,9 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    # gh-aw locks are compiled; their pins move only with a recompile, or the drift check fails.
+    exclude-paths:
+      - ".github/workflows/*.lock.yml"
     schedule:
       interval: "weekly"
     reviewers:

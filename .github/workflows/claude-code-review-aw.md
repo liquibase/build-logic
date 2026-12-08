@@ -48,6 +48,11 @@ permissions:
   id-token: write
 
 tools:
+  # No shell or file edits: the review needs only Read/Glob/Grep and the GitHub tools.
+  bash: []
+  edit: false
+  # Required with bash off: CLI-mounted MCP servers can only be called from a shell.
+  cli-proxy: false
   github:
     toolsets: [repos, pull_requests, actions]
     read-only: true
@@ -141,7 +146,7 @@ TURN EFFICIENCY (control API cost without sacrificing rigor):
 - Use the Actions tools only if a CI failure needs explaining.
 
 SKIP these entirely:
-- Auto-generated files (package-lock.json, yarn.lock, go.sum, Gemfile.lock, *.generated.*, *_pb.go, *.lock.yml)
+- Auto-generated files (package-lock.json, yarn.lock, go.sum, Gemfile.lock, *.generated.*, *_pb.go)
 - Binary files or large data files
 - Unchanged code
 

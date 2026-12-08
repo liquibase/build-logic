@@ -144,7 +144,7 @@ The same review as `claude-code-review.yml`, run on [GitHub Agentic Workflows](h
 
 How it differs from `claude-code-review.yml`:
 
-- The agent job is read-only. It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
+- The agent job is read-only: no shell, no file edits (`tools.bash: []`, `tools.edit: false`). It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
 - The agent's network is limited to gh-aw's `defaults`. GitHub reads go through gh-aw's read-only GitHub MCP server.
 - The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
 - Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.
@@ -187,20 +187,22 @@ Before the agent starts, gh-aw checks that the user who triggered the run has `a
 
 **Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule (`build-logic-claude-review-aw`) accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org (`438548`). Both the agent and the security check exchange a token under it. To test from a branch, follow "Testing changes to these workflows" below, with a test rule that lists `claude-code-review-aw.lock.yml` at your branch. Put its ID in both `engine.auth.federation-rule-id` and `safe-outputs.threat-detection.engine.auth.federation-rule-id` in `claude-code-review-aw.md`, recompile, and point the test caller at the lock on your branch. Before merging, put the production ID back in both places and recompile.
 
+Do not call the pilot with `secrets: inherit`: the lock accepts optional `GH_AW_GITHUB_TOKEN` and `GH_AW_GITHUB_MCP_SERVER_TOKEN` secrets, and gh-aw would use an inherited one instead of the read-only `github.token`.
+
 ## Requirements
 
 ### Authentication: workload identity federation
 
-The workflows authenticate to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions), not a stored API key. `claude-code-action` exchanges the job's GitHub OIDC token for a short-lived Claude API token. Nothing is read from AWS Secrets Manager and the workflows use no secrets, so `secrets: inherit` is not needed (existing callers that pass it are unaffected).
+The three `claude-code-action` workflows (1-3) authenticate to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions), not a stored API key. `claude-code-action` exchanges the job's GitHub OIDC token for a short-lived Claude API token. Nothing is read from AWS Secrets Manager and the workflows use no secrets, so `secrets: inherit` is not needed (existing callers that pass it are unaffected). The gh-aw pilot (4) has its own rule; see its **Authentication** paragraph.
 
 The federation rule in the Claude Console (**Settings → Workload identity**) accepts a token only when both of these hold:
 
-- `job_workflow_ref` is one of the three workflows in this directory at `refs/heads/main`.
+- `job_workflow_ref` is one of those three workflows at `refs/heads/main`.
 - `repository_owner_id` is the `liquibase` org (`438548`) or the `Datical` org (`1992825`). build-logic is public, so any repository on GitHub can call these workflows; this claim is what limits the rule to our callers. The numeric ID is used because it survives an org rename.
 
 The rule lists only `refs/heads/main`. A caller that pins a branch, tag or SHA instead of `@main` gets `401 Authentication failed`. The reason for any denied exchange is on the Console's authentication history page.
 
-The rule is bound to one workspace: create it with `workspace_id`, not `applies_to_all_workspaces`. The workflows send no workspace ID, so a rule enabled in more than one workspace fails every exchange with `workspace_id_required`.
+The rule is bound to one workspace: create it with `workspace_id`, not `applies_to_all_workspaces`. These three workflows send no workspace ID, so a rule enabled in more than one workspace fails every exchange with `workspace_id_required`.
 
 ### Testing changes to these workflows
 
@@ -215,7 +217,7 @@ A caller pointed at a feature branch gets `401` from the production rule. Do not
 
 ## Permissions
 
-All three workflows require the following permissions:
+All four workflows require the following permissions:
 - `contents: read` - Read repository code
 - `pull-requests: write` - Comment on PRs
 - `issues: write` - Comment on issues, and collapse a review workflow's own stale comments

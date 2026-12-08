@@ -511,6 +511,48 @@ jobs:
           # fail so the Spacelift stack is kept and its state survives for a
           # retry. Deleting the stack after a failed destroy is what strands the
           # surviving RDS instances as untracked orphans (TECHOPS-523).
+          # TECHOPS-1774: a re-run after a partial stack teardown finds the stack gone,
+          # and its Spacelift-managed infra state with it, so no task can run on it.
+          # spacectl prints the same "could not be found" when the API key cannot see the
+          # stack, so this path does not prove the stack was deleted.
+          # It checks only AWS: resources tagged gh_run_id (the tagging API skips IAM roles,
+          # and EC2 instances, which only ssm-db-tunnel creates, are left out) and the
+          # IAM connect roles by name. Snowflake, Firestore and GitHub org secrets are not.
+          if ! show_out="$(spacectl stack show --id "${STACK_ID}" 2>&1)"; then
+            if ! grep -q "could not be found" <<<"${show_out}"; then
+              echo "${show_out}"
+              echo "::error::Could not check whether Spacelift stack '${STACK_ID}' still exists."
+              exit 1
+            fi
+            run_id="${STACK_ID##*-}"
+            if ! arns="$(aws resourcegroupstaggingapi get-resources --region us-east-1 \
+              --tag-filters "Key=gh_run_id,Values=${run_id}" \
+              --query 'ResourceTagMappingList[].ResourceARN' --output text)"; then
+              echo "::error::Spacelift stack '${STACK_ID}' is not visible and the AWS resources tagged with its run could not be listed."
+              exit 1
+            fi
+            left="$(tr '\t' '\n' <<<"${arns}" | grep -v -e ':instance/' -e '^$' || true)"
+            # Role names match rds_iam_role_names in test-automation-ephemeral/infra/aws-rds-iam-connect.tf.
+            for role in "liquibase-iam-connect-${run_id}" "liquibase-iam-connect-mysql-${run_id}" \
+              "liquibase-iam-connect-aurora-pg-${run_id}" "liquibase-iam-connect-aurora-mysql-${run_id}"; do
+              if get_out="$(aws iam get-role --role-name "${role}" --query Role.Arn --output text 2>&1)"; then
+                left="${left:+${left}$'\n'}${get_out}"
+              elif ! grep -q "NoSuchEntity" <<<"${get_out}"; then
+                echo "${get_out}"
+                echo "::error::Spacelift stack '${STACK_ID}' is not visible and IAM role '${role}' could not be checked."
+                exit 1
+              fi
+            done
+            if [ -n "${left}" ]; then
+              echo "::error::Spacelift stack '${STACK_ID}' is not visible but AWS resources from its run are still live:"
+              echo "${left}"
+              exit 1
+            fi
+            echo "Spacelift stack '${STACK_ID}' is not visible and no tagged AWS resources or IAM connect roles from its run are left."
+            echo "::warning::Only AWS was checked for run ${run_id}. Snowflake, Firestore and GitHub org secrets from it, if any, were not checked."
+            exit 0
+          fi
+
           attempts=3
           # Cap each attempt so a hung `spacectl stack task --tail` (a stalled
           # log stream) can't burn the whole job without ever retrying. 30m is
@@ -555,7 +597,21 @@ jobs:
           # On a cross-run destroy the restored state belongs to state_run_id, so
           # pass that run id (not the reaper's) to keep the run_id var in sync with
           # the state being destroyed. Falls back to the current run for same-run.
-          terraform destroy -auto-approve -var "run_id=${STATE_RUN_ID:-$GH_RUN_ID}" -var "run_repo=$GH_REPOSITORY"
+          # TECHOPS-1774: stackDelete is async, and the provider can fail it with
+          # "destruction of stack ... unsuccessful" while the stack is still going.
+          # A retry refreshes it out of state once it is gone.
+          attempts=3
+          for i in $(seq 1 "$attempts"); do
+            if terraform destroy -auto-approve -var "run_id=${STATE_RUN_ID:-$GH_RUN_ID}" -var "run_repo=$GH_REPOSITORY"; then
+              exit 0
+            fi
+            if [ "$i" -lt "$attempts" ]; then
+              backoff=$((30 * i))
+              echo "::warning::stack destroy attempt $i/$attempts failed; retrying in ${backoff}s"
+              sleep "$backoff"
+            fi
+          done
+          exit 1
 
       - name: Fail on destroy-state anomaly
         # The preflight found state_run_id set but no managed resources in that run's

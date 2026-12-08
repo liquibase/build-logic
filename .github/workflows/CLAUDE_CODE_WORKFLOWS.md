@@ -138,6 +138,48 @@ jobs:
 - Identifies over-mocking, missing assertions, and async anti-patterns
 - Silent pass (no comment) when no issues are found
 
+### 4. `claude-code-review-aw.lock.yml` - PR Code Review on gh-aw (pilot)
+
+The same review as `claude-code-review.yml`, run on [GitHub Agentic Workflows](https://github.com/github/gh-aw) (gh-aw) v1.2.2 so the whole agent sits behind gh-aw's network firewall. It is a pilot: it runs next to `claude-code-review.yml` in one repo, and the results decide whether the other Claude workflows move to gh-aw.
+
+How it differs from `claude-code-review.yml`:
+
+- The agent job is read-only. It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
+- The agent's network is limited to gh-aw's `defaults`. GitHub reads go through gh-aw's read-only GitHub MCP server.
+- The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
+- Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.
+- The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID) and there is no `allowed_bots` input.
+
+Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.
+
+**Usage:** the caller grants the same permissions as for `claude-code-review.yml` and calls the lock file:
+
+```yaml
+# .github/workflows/claude-code-review-aw.yml
+name: Claude Code Review (gh-aw pilot)
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+  checks: read
+  statuses: read
+
+jobs:
+  claude-review-aw:
+    if: ${{ !endsWith(github.actor, '[bot]') }}
+    uses: liquibase/build-logic/.github/workflows/claude-code-review-aw.lock.yml@main
+```
+
+gh-aw also checks that the PR author has `admin`, `maintain` or `write` on the repo before the agent starts.
+
+**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org. Both the agent and the security check exchange a token under it.
+
 ## Requirements
 
 ### Authentication: workload identity federation

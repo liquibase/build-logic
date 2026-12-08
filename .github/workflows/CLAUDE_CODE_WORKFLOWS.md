@@ -148,7 +148,7 @@ How it differs from `claude-code-review.yml`:
 - The agent's network is limited to gh-aw's `defaults`. GitHub reads go through gh-aw's read-only GitHub MCP server.
 - The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
 - Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.
-- The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID) and there is no `allowed_bots` input.
+- The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID). There is no `allowed_bots` input, so bot-authored PRs (Dependabot included) get no review from this workflow.
 - gh-aw queues agent jobs one at a time per caller repo, and a run takes about 5 minutes instead of 1 because of its extra jobs. A failed run is only a red check: gh-aw's failure and incomplete-run issues are turned off.
 
 Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.

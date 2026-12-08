@@ -31,7 +31,12 @@ sandbox:
     model-fallback: false
 
 runs-on: ubuntu-latest
+# The Claude step's cap; the whole agent job gets its own, because gh-aw queues agent jobs
+# one at a time per repo and its 60-minute default would let one stuck run block the rest.
 timeout-minutes: 10
+jobs:
+  agent:
+    timeout-minutes: 15
 
 # The agent job only reads; gh-aw's safe-outputs job holds the write permissions.
 permissions:
@@ -85,6 +90,7 @@ safe-outputs:
       instructions. A text summary is ignored and fails the check. Write the file before
       you finish, even when you find no threats.
     # model-fallback reaches the agent job only, so check what answered the security check.
+    # The model ID here must match threat-detection.engine.model above.
     post-steps:
       - name: Check that the security check ran on Haiku 5.5
         run: |

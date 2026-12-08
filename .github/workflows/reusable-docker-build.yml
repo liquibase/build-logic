@@ -301,8 +301,9 @@ jobs:
 
       - name: Configure AWS credentials for PROD ECR
         id: configure-aws-credentials-prod
-        # Only the public ECR login uses these, and it is skipped on a dry run.
-        if: ${{ !inputs.dry_run }}
+        # Only the public ECR login uses these. TECHOPS-1817: the role trusts callers on main only,
+        # so don't assume it when nothing is pushed to ECR (RC builds on release branches).
+        if: ${{ !inputs.dry_run && inputs.push_ecr }}
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ env.AWS_PROD_GITHUB_OIDC_ROLE_ARN_INFRASTRUCTURE }}

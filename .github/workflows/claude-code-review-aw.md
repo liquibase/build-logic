@@ -10,16 +10,16 @@ on:
 # Bake the prompt into the lock, so a run never reads it from the caller's repo.
 inlined-imports: true
 
-# TEST RULE (branch only): swap in the production rule ID before merge. Same IDs as the
-# other Claude workflows except the rule, because gh-aw sends a workspace ID,
-# so this workflow has its own rule. Keep in sync with threat-detection below.
+# Same service account as the other Claude workflows, but its own rule: gh-aw sends a
+# workspace ID, and the rule accepts only this lock on main from the liquibase org.
+# Keep in sync with threat-detection below.
 engine:
   id: claude
   model: claude-haiku-5-5
   auth:
     type: github-oidc
     provider: anthropic
-    federation-rule-id: fdrl_01NtysXQvngVe1kQnsU392Uh
+    federation-rule-id: fdrl_01JkSjQVYbzkWiWEzG8cCiTs
     organization-id: eead731b-3597-46ca-8e5f-75c5956bb781
     service-account-id: svac_01AzJbNCHk8R4Na66HtSLxVS
     workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX   # Engineering
@@ -54,6 +54,11 @@ network:
 safe-outputs:
   mentions: false
   allowed-github-references: []
+  # A failed review shows as a red check on the PR, like claude-code-review.yml; gh-aw's
+  # default would also open "[aw] ... failed" issues in every caller's repo.
+  report-failure-as-issue: false
+  report-failed-jobs: false
+  report-incomplete: false
   add-comment:
     max: 1
     hide-older-comments: true
@@ -69,7 +74,7 @@ safe-outputs:
       auth:
         type: github-oidc
         provider: anthropic
-        federation-rule-id: fdrl_01NtysXQvngVe1kQnsU392Uh
+        federation-rule-id: fdrl_01JkSjQVYbzkWiWEzG8cCiTs
         organization-id: eead731b-3597-46ca-8e5f-75c5956bb781
         service-account-id: svac_01AzJbNCHk8R4Na66HtSLxVS
         workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX   # Engineering

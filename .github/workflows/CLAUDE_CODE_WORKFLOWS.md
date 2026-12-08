@@ -149,6 +149,7 @@ How it differs from `claude-code-review.yml`:
 - The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
 - Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.
 - The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID) and there is no `allowed_bots` input.
+- gh-aw queues agent jobs one at a time per caller repo, and a run takes about 5 minutes instead of 1 because of its extra jobs. A failed run is only a red check: gh-aw's failure and incomplete-run issues are turned off.
 
 Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.
 
@@ -178,7 +179,7 @@ jobs:
 
 gh-aw also checks that the PR author has `admin`, `maintain` or `write` on the repo before the agent starts.
 
-**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org. Both the agent and the security check exchange a token under it.
+**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule (`build-logic-claude-review-aw`) accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org (`438548`). To test from a branch, follow "Testing changes to these workflows" below with a test rule for this one file. Both the agent and the security check exchange a token under it.
 
 ## Requirements
 

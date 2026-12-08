@@ -151,7 +151,7 @@ How it differs from `claude-code-review.yml`:
 - The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID). There is no `allowed_bots` input, so bot-authored PRs (Dependabot included) get no review from this workflow.
 - gh-aw queues agent jobs one at a time per caller repo, and a run takes about 5 minutes instead of 1 because of its extra jobs. A failed run is only a red check: gh-aw's failure and incomplete-run issues are turned off.
 
-Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.
+Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. actionlint 1.7.x reports errors on the generated lock for keys GitHub supports but actionlint does not know yet (`cache-mode`, `concurrency.queue`, `job.workflow_ref`, `job.workflow_sha`); lint the hand-written workflows and ignore those on the lock. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.
 
 **Usage:** the caller grants the same permissions as for `claude-code-review.yml` and calls the lock file:
 
@@ -171,15 +171,21 @@ permissions:
   checks: read
   statuses: read
 
+# One review per PR at a time: a newer push cancels the older run, which could otherwise
+# post its review after the newer one, anchored to lines that have since changed.
+concurrency:
+  group: claude-review-aw-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   claude-review-aw:
     if: ${{ !endsWith(github.actor, '[bot]') }}
     uses: liquibase/build-logic/.github/workflows/claude-code-review-aw.lock.yml@main
 ```
 
-gh-aw also checks that the PR author has `admin`, `maintain` or `write` on the repo before the agent starts.
+Before the agent starts, gh-aw checks that the user who triggered the run has `admin`, `maintain` or `write` on the repo. That is the actor of the event, not the PR author: when someone else pushes to a PR, their permission decides whether it is reviewed.
 
-**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule (`build-logic-claude-review-aw`) accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org (`438548`). To test from a branch, follow "Testing changes to these workflows" below with a test rule for this one file. Both the agent and the security check exchange a token under it.
+**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule (`build-logic-claude-review-aw`) accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org (`438548`). Both the agent and the security check exchange a token under it. To test from a branch, follow "Testing changes to these workflows" below, with a test rule that lists `claude-code-review-aw.lock.yml` at your branch. Put its ID in both `engine.auth.federation-rule-id` and `safe-outputs.threat-detection.engine.auth.federation-rule-id` in `claude-code-review-aw.md`, recompile, and point the test caller at the lock on your branch. Before merging, put the production ID back in both places and recompile.
 
 ## Requirements
 

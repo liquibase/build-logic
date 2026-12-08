@@ -38,7 +38,10 @@ jobs:
 
       - name: Fail if lock file is out of sync
         run: |
-          if ! git diff --exit-code .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json; then
+          # status, not diff: a lock the PR deleted comes back untracked, which diff ignores.
+          if [ -n "$(git status --porcelain -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json)" ]; then
+            git status --short -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json
+            git diff -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json
             echo "::error::claude-code-review-aw.lock.yml is out of sync. Run: gh aw compile .github/workflows/claude-code-review-aw.md and commit the result."
             exit 1
           fi

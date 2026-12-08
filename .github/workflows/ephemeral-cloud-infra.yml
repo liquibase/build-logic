@@ -515,9 +515,9 @@ jobs:
           # and its Spacelift-managed infra state with it, so no task can run on it.
           # spacectl prints the same "could not be found" when the API key cannot see the
           # stack, so this path does not prove the stack was deleted.
-          # It checks only AWS: resources tagged gh_run_id (the tagging API skips IAM roles,
-          # and EC2 instances, which only ssm-db-tunnel creates, are left out) and the
-          # IAM connect roles by name. Snowflake, Firestore and GitHub org secrets are not.
+          # It checks only AWS: resources tagged gh_run_id, EC2 instances that are not
+          # terminated (the tagging API still lists those for a while) and the IAM connect
+          # roles by name (it skips IAM roles). Snowflake, Firestore and GitHub org secrets are not.
           if ! show_out="$(spacectl stack show --id "${STACK_ID}" 2>&1)"; then
             if ! grep -q "could not be found" <<<"${show_out}"; then
               echo "${show_out}"
@@ -532,6 +532,17 @@ jobs:
               exit 1
             fi
             left="$(tr '\t' '\n' <<<"${arns}" | grep -v -e ':instance/' -e '^$' || true)"
+            if ! instances="$(aws ec2 describe-instances --region us-east-1 \
+              --filters "Name=tag:gh_run_id,Values=${run_id}" \
+              "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" \
+              --query 'Reservations[].Instances[].InstanceId' --output text)"; then
+              echo "::error::Spacelift stack '${STACK_ID}' is not visible and the EC2 instances tagged with its run could not be listed."
+              exit 1
+            fi
+            instances="$(tr '\t' '\n' <<<"${instances}" | grep -v '^$' || true)"
+            if [ -n "${instances}" ]; then
+              left="${left:+${left}$'\n'}${instances}"
+            fi
             # Role names match rds_iam_role_names in test-automation-ephemeral/infra/aws-rds-iam-connect.tf.
             for role in "liquibase-iam-connect-${run_id}" "liquibase-iam-connect-mysql-${run_id}" \
               "liquibase-iam-connect-aurora-pg-${run_id}" "liquibase-iam-connect-aurora-mysql-${run_id}"; do

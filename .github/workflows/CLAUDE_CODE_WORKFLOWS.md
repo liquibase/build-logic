@@ -144,7 +144,7 @@ The same review as `claude-code-review.yml`, run on [GitHub Agentic Workflows](h
 
 How it differs from `claude-code-review.yml`:
 
-- The agent job is read-only: no shell, no file edits (`tools.bash: []`, `tools.edit: false`). It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
+- The agent job is read-only: no shell, no file edits (`tools.bash: []`, `tools.edit: false`), and no project or local Claude settings (`--setting-sources user`), so hooks in a PR's `.claude/settings.json` never run. It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
 - The agent's network is limited to gh-aw's `defaults`. GitHub reads go through gh-aw's read-only GitHub MCP server.
 - The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
 - Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.

@@ -22,7 +22,9 @@ engine:
     federation-rule-id: fdrl_01JkSjQVYbzkWiWEzG8cCiTs
     organization-id: eead731b-3597-46ca-8e5f-75c5956bb781
     service-account-id: svac_01AzJbNCHk8R4Na66HtSLxVS
-    workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX   # Engineering
+    workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX
+  # Load no project or local settings: a PR's .claude/settings.json must not add hooks.
+  args: ["--setting-sources", "user"]
 
 # Fail instead of letting gh-aw's API proxy answer with a different model.
 sandbox:
@@ -87,7 +89,7 @@ safe-outputs:
         federation-rule-id: fdrl_01JkSjQVYbzkWiWEzG8cCiTs
         organization-id: eead731b-3597-46ca-8e5f-75c5956bb781
         service-account-id: svac_01AzJbNCHk8R4Na66HtSLxVS
-        workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX   # Engineering
+        workspace-id: wrkspc_01U5NgcenZ1w2AkRRhYNdZuX
     continue-on-error: false
     retries: 2
     prompt: |

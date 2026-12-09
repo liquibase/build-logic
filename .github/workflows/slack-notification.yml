@@ -13,7 +13,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
         - name: Get the nightly-builds-slack-webhook secret from vault
-          uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+          uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
           with:
             group: nightly-builds-slack-webhook
             caller-role-arn: ${{ secrets.VAULT_GROUPED_NIGHTLY_BUILDS_SLACK_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
@@ -21,7 +21,7 @@ jobs:
             role: vault-grouped-nightly-builds-slack-webhook-2
 
         - name: Notify Slack on Build Failure
-          uses: rtCamp/action-slack-notify@e31e87e03dd19038e411e38ae27cbad084a90661 # v2.3.3
+          uses: rtCamp/action-slack-notify@06cc13f74fa8d4d2296c09455d91e9453e4025f4 # v2.4.1
           env:
             SLACK_COLOR: ${{ github.event.action == 'test-failure' && 'danger' || 'good' }}
             SLACK_MESSAGE: "View details on GitHub Actions: ${{ github.event.client_payload.server_url }}/${{ github.event.client_payload.repository }}/actions/runs/${{ github.event.client_payload.run_id }} <!subteam^S0AR48X7E4E>. Triggered by repository: ${{ github.event.client_payload.repository }} and job: ${{ github.job }}"

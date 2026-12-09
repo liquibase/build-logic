@@ -36,10 +36,10 @@ jobs:
 
     steps:
       - name: Checkout caller repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Get the Docker Hub README credentials from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: dockerhub-readme
           caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCKERHUB_README_BUILD_LOGIC_ROLE_ARN }}

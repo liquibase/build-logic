@@ -142,7 +142,7 @@ jobs:
       HOMEBREW_PR_URL: ${{ steps.capture-pr.outputs.HOMEBREW_PR_URL }}
     steps:
       - name: Get the aws-prod-github-oidc-role-arn-build-logic secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: aws-prod-github-oidc-role-arn-build-logic
           caller-role-arn: ${{ secrets.VAULT_GROUPED_AWS_PROD_GITHUB_OIDC_ROLE_ARN_BUILD_LOGIC_BUILD_LOGIC_ROLE_ARN }}
@@ -150,14 +150,14 @@ jobs:
 
       # TECHOPS-1114: the zone-scoped Cache Purge token only, in a group of its own so this job can't reach the admin CLOUDFLARE_API_TOKEN.
       - name: Get the cloudflare-cache-purge secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: cloudflare-cache-purge
           caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_CACHE_PURGE_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Get the cloudflare-r2 secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: cloudflare-r2
           caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_R2_BUILD_LOGIC_ROLE_ARN }}
@@ -165,7 +165,7 @@ jobs:
           role: vault-grouped-cloudflare-r2-2
 
       - name: Get the github-app-liquibase secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: github-app-liquibase
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
@@ -173,7 +173,7 @@ jobs:
           role: vault-grouped-github-app-liquibase-6
 
       - name: Get the gpg-signing secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: gpg-signing
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GPG_SIGNING_BUILD_LOGIC_ROLE_ARN }}
@@ -181,7 +181,7 @@ jobs:
           role: vault-grouped-gpg-signing-3
 
       - name: Get the liquibot-github-pat secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: liquibot-github-pat
           caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
@@ -189,7 +189,7 @@ jobs:
           role: vault-grouped-liquibot-github-pat-7
 
       - name: Get the sdkman secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: sdkman
           caller-role-arn: ${{ secrets.VAULT_GROUPED_SDKMAN_BUILD_LOGIC_ROLE_ARN }}
@@ -197,7 +197,7 @@ jobs:
 
       - name: Get GitHub App token
         id: get-token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ env.LIQUIBASE_GITHUB_APP_ID }}
           private-key: ${{ env.LIQUIBASE_GITHUB_APP_PRIVATE_KEY }}
@@ -205,7 +205,7 @@ jobs:
           permission-contents: write
           permission-actions: write
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # TECHOPS-1095: the Azure apt mirror on GitHub-hosted runners intermittently
       # stalls forever (apt-get update sat silent for 19+ minutes, twice, during the
@@ -220,7 +220,7 @@ jobs:
           fi
 
       - name: Set up Java
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "21"
           distribution: "temurin"
@@ -236,7 +236,7 @@ jobs:
           maven-version: ${{ env.MAVEN_VERSION }}
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@3ff19f5e2baf30647122352b96108b1fbe250c64 # v1.299.0
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           ruby-version: 3.1.4
 
@@ -290,13 +290,13 @@ jobs:
 
       - name: Import GPG key
         id: import_gpg
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ env.AWS_PROD_GITHUB_OIDC_ROLE_ARN_BUILD_LOGIC }}
           aws-region: us-east-1
@@ -368,7 +368,7 @@ jobs:
       - name: Import GPG key for deb signing
         if: ${{ inputs.dry_run == false }}
         id: import_gpg_deb
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
@@ -513,7 +513,7 @@ jobs:
       - name: Import GPG key for dry-run deb signing
         if: ${{ inputs.dry_run == true }}
         id: import_gpg_deb_dryrun
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
@@ -561,7 +561,7 @@ jobs:
       - name: Import GPG key for dry-run RPM signing
         if: ${{ inputs.dry_run == true }}
         id: import_gpg_rpm_dryrun
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
@@ -687,7 +687,7 @@ jobs:
       - name: Import GPG key for RPM signing
         if: ${{ inputs.dry_run == false }}
         id: import_gpg_rpm
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
@@ -1305,7 +1305,7 @@ jobs:
       - name: Update Homebrew formula for ${{ inputs.distribution }}
         if: ${{ inputs.distribution != 'liquibase-secure' && startsWith(inputs.version, '4.') && steps.check-brew-pr.outputs.PR_EXISTS == 'false' && inputs.dry_run == false }}
         continue-on-error: true
-        uses: mislav/bump-homebrew-formula-action@581d1a926c3b95b39a0048a3934a3489290408d2 # v3
+        uses: mislav/bump-homebrew-formula-action@f865c8b0dbebd6e263cc06782a0e974c61cf12d2 # v3
         with:
           formula-name: ${{ inputs.distribution }}
           formula-path: Formula/l/${{ inputs.distribution }}.rb
@@ -1561,7 +1561,7 @@ jobs:
     if: ${{ inputs.distribution != 'liquibase-secure' && inputs.dry_run == false }}
     steps:
       - name: Get the github-app-liquibase secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: github-app-liquibase
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
@@ -1570,7 +1570,7 @@ jobs:
 
       - name: Get GitHub App token
         id: get-token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ env.LIQUIBASE_GITHUB_APP_ID }}
           private-key: ${{ env.LIQUIBASE_GITHUB_APP_PRIVATE_KEY }}
@@ -1578,7 +1578,7 @@ jobs:
           repositories: liquibase
 
       - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: liquibase/liquibase
           token: ${{ steps.get-token.outputs.token }}
@@ -1657,7 +1657,7 @@ jobs:
     needs: validate-version
     # Only these callers hold the role secrets the deploy files read.
     if: ${{ inputs.distribution == 'liquibase-secure' && contains(fromJSON('["liquibase/liquibase", "liquibase/liquibase-pro"]'), github.repository) }}
-    uses: liquibase/liquibase-secure-ansible/.github/workflows/deploy-role.yml@8c15d9d5771e6109e4a403ed08993a2cb43ad1c3 # main
+    uses: liquibase/liquibase-secure-ansible/.github/workflows/deploy-role.yml@99e30845bba8627417fb842933114767a0a44196 # main
     secrets: inherit
     with:
       version: ${{ inputs.version }}

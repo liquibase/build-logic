@@ -87,13 +87,13 @@ jobs:
       artifact_version: ${{ steps.get-artifact-version.outputs.artifact_version }}
       platform: ${{ steps.normalize-os.outputs.platform }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Normalize OS platform name
         id: normalize-os
-        uses: liquibase/build-logic/.github/actions/normalize-os@2660ba32055efd3301bcf624a3d60ca8b11cc482 # main
+        uses: liquibase/build-logic/.github/actions/normalize-os@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
 
       - name: Get the liquibot-github-pat secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: liquibot-github-pat
           caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
@@ -101,7 +101,7 @@ jobs:
           role: vault-grouped-liquibot-github-pat-4
 
       - name: Set up JDK ${{ inputs.javaBuildVersion }}
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ inputs.javaBuildVersion }}
           distribution: "temurin"
@@ -114,7 +114,7 @@ jobs:
 
       # look for dependencies in maven
       - name: Set up Maven settings.xml
-        uses: liquibase/build-logic/.github/actions/setup-maven-settings@2660ba32055efd3301bcf624a3d60ca8b11cc482 # main
+        uses: liquibase/build-logic/.github/actions/setup-maven-settings@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           gpm-token: ${{ env.LIQUIBOT_PAT_GPM_ACCESS }}
 
@@ -187,7 +187,7 @@ jobs:
           echo "artifact_version=$artifact_version" >> $GITHUB_OUTPUT
 
       - name: Save Artifacts
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.get-artifact-id.outputs.artifact_id }}-${{ steps.normalize-os.outputs.platform }}-${{ steps.get-artifact-version.outputs.artifact_version }}-artifacts
           path: |
@@ -199,24 +199,24 @@ jobs:
     name: Combine Jars
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download Linux Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{needs.build-multi-architecture.outputs.artifact_id}}-linux-${{needs.build-multi-architecture.outputs.artifact_version}}-artifacts
           path: /tmp/linux
         continue-on-error: true
 
       - name: Download macOS Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{needs.build-multi-architecture.outputs.artifact_id}}-macos-${{needs.build-multi-architecture.outputs.artifact_version}}-artifacts
           path: /tmp/macos
         continue-on-error: true
 
       - name: Download Windows Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{needs.build-multi-architecture.outputs.artifact_id}}-windows-${{needs.build-multi-architecture.outputs.artifact_version}}-artifacts
           path: /tmp/windows
@@ -248,7 +248,7 @@ jobs:
           cp /tmp/linux/${MULTI_ARTIFACT_ID}-${MULTI_ARTIFACT_VERSION}.pom /tmp/combined/
 
       - name: Upload multiplatform artifact
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiplatform-artifacts
           path: |
@@ -283,10 +283,10 @@ jobs:
       - run: sleep 30
         if: ${{ inputs.dry_run == false }}
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Get the gpg-signing secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: gpg-signing
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GPG_SIGNING_BUILD_LOGIC_ROLE_ARN }}
@@ -294,7 +294,7 @@ jobs:
           role: vault-grouped-gpg-signing-2
 
       - name: Get the liquibot-github-pat secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: liquibot-github-pat
           caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
@@ -302,7 +302,7 @@ jobs:
           role: vault-grouped-liquibot-github-pat-4
 
       - name: Set up JDK ${{ inputs.javaBuildVersion }}
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ inputs.javaBuildVersion }}
           distribution: "temurin"
@@ -310,7 +310,7 @@ jobs:
 
       # look for dependencies in maven
       - name: Set up Maven settings.xml
-        uses: liquibase/build-logic/.github/actions/setup-maven-settings@2660ba32055efd3301bcf624a3d60ca8b11cc482 # main
+        uses: liquibase/build-logic/.github/actions/setup-maven-settings@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           gpm-token: ${{ env.LIQUIBOT_PAT_GPM_ACCESS }}
 
@@ -488,7 +488,7 @@ jobs:
 
       - name: Download multiarchitecture release artifacts
         if: inputs.combineJars
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: multiplatform-artifacts
           path: ${{ inputs.artifactPath }}/target
@@ -526,7 +526,7 @@ jobs:
 
       - name: Import GPG key
         id: import_gpg
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
@@ -625,7 +625,7 @@ jobs:
       - name: Attach Files to Draft Release (dry-run)
         id: attach-files-dry-run
         if: ${{ inputs.dry_run == true }}
-        uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe # v2.6.1
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ inputs.dry_run_version }}
           fail_on_unmatched_files: true
@@ -657,14 +657,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Get the nightly-builds-slack-webhook secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: nightly-builds-slack-webhook
           caller-role-arn: ${{ secrets.VAULT_GROUPED_NIGHTLY_BUILDS_SLACK_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
           aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Notify Slack on Failure
-        uses: rtCamp/action-slack-notify@e31e87e03dd19038e411e38ae27cbad084a90661 # v2.3.3
+        uses: rtCamp/action-slack-notify@06cc13f74fa8d4d2296c09455d91e9453e4025f4 # v2.4.1
         env:
           SLACK_COLOR: failure
           SLACK_MESSAGE: |

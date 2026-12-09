@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Get the github-app-liquibase secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: github-app-liquibase
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
@@ -55,7 +55,7 @@ jobs:
           role: vault-grouped-github-app-liquibase-9
 
       - name: Get the team-liquibase-secure-slack-webhook secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: team-liquibase-secure-slack-webhook
           caller-role-arn: ${{ secrets.VAULT_GROUPED_TEAM_LIQUIBASE_SECURE_SLACK_WEBHOOK_BUILD_LOGIC_ROLE_ARN }}
@@ -63,7 +63,7 @@ jobs:
 
       - name: Get GitHub App token
         id: get-token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ env.LIQUIBASE_GITHUB_APP_ID }}
           private-key: ${{ env.LIQUIBASE_GITHUB_APP_PRIVATE_KEY }}
@@ -73,7 +73,7 @@ jobs:
           permission-metadata: read
 
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ steps.get-token.outputs.token }}
           fetch-depth: 0 # Required for subtree operations to work correctly
@@ -148,7 +148,7 @@ jobs:
 
       - name: Create Pull Request
         if: steps.pull_subtree.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         id: create-pr
         with:
           token: ${{ steps.get-token.outputs.token }}
@@ -173,7 +173,7 @@ jobs:
 
       - name: Notify Slack on failure or conflicts
         if: failure() || steps.pull_subtree.outputs.status == 'conflict'
-        uses: rtCamp/action-slack-notify@e31e87e03dd19038e411e38ae27cbad084a90661 # v2.3.3
+        uses: rtCamp/action-slack-notify@06cc13f74fa8d4d2296c09455d91e9453e4025f4 # v2.4.1
         env:
           SLACK_COLOR: ${{ steps.pull_subtree.outputs.status == 'conflict' && 'warning' || 'danger' }}
           SLACK_MESSAGE: |

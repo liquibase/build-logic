@@ -1,0 +1,48 @@
+name: gh-aw lock-file drift check
+
+# Fails if claude-code-review-aw.lock.yml is out of sync with claude-code-review-aw.md:
+# callers run the lock, so an edit to the .md alone changes nothing.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/claude-code-review-aw.md"
+      - ".github/workflows/claude-code-review-aw.lock.yml"
+      - ".github/aw/actions-lock.json"
+      - ".github/workflows/gh-aw-lockfile-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compile-check:
+    name: Verify claude-code-review-aw.lock.yml is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # Keep this pin equal to compiler_version in the lock: gh-aw blocks its own stale releases at runtime.
+      - name: Install gh-aw extension
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh extension install github/gh-aw --pin v1.2.2
+
+      - name: Recompile agent workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh aw compile .github/workflows/claude-code-review-aw.md
+
+      - name: Fail if lock file is out of sync
+        run: |
+          # status, not diff: a lock the PR deleted comes back untracked, which diff ignores.
+          if [ -n "$(git status --porcelain -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json)" ]; then
+            git status --short -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json
+            git diff -- .github/workflows/claude-code-review-aw.lock.yml .github/aw/actions-lock.json
+            echo "::error::claude-code-review-aw.lock.yml is out of sync. Run: gh aw compile .github/workflows/claude-code-review-aw.md and commit the result."
+            exit 1
+          fi
+          echo "Lock file is up to date."

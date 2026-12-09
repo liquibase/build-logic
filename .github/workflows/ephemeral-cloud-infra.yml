@@ -516,7 +516,7 @@ jobs:
           # spacectl prints the same "could not be found" when the API key cannot see the
           # stack, so this path does not prove the stack was deleted.
           # It checks only AWS: resources tagged gh_run_id, EC2 instances that are not
-          # terminated (the tagging API still lists those for a while) and the IAM connect
+          # terminated (the tagging API still lists those for a while) and the run's IAM
           # roles by name (it skips IAM roles). Snowflake, Firestore and GitHub org secrets are not.
           if ! show_out="$(spacectl stack show --id "${STACK_ID}" 2>&1)"; then
             if ! grep -q "could not be found" <<<"${show_out}"; then
@@ -543,9 +543,11 @@ jobs:
             if [ -n "${instances}" ]; then
               left="${left:+${left}$'\n'}${instances}"
             fi
-            # Role names match rds_iam_role_names in test-automation-ephemeral/infra/aws-rds-iam-connect.tf.
+            # Role names match rds_iam_role_names in test-automation-ephemeral/infra/aws-rds-iam-connect.tf
+            # and documentdb_ec2_ssm_role in test-automation/aws-documentdb/main.tf.
             for role in "liquibase-iam-connect-${run_id}" "liquibase-iam-connect-mysql-${run_id}" \
-              "liquibase-iam-connect-aurora-pg-${run_id}" "liquibase-iam-connect-aurora-mysql-${run_id}"; do
+              "liquibase-iam-connect-aurora-pg-${run_id}" "liquibase-iam-connect-aurora-mysql-${run_id}" \
+              "documentdb-ec2-ssm-role-${run_id}"; do
               if get_out="$(aws iam get-role --role-name "${role}" --query Role.Arn --output text 2>&1)"; then
                 left="${left:+${left}$'\n'}${get_out}"
               elif ! grep -q "NoSuchEntity" <<<"${get_out}"; then
@@ -559,7 +561,7 @@ jobs:
               echo "${left}"
               exit 1
             fi
-            echo "Spacelift stack '${STACK_ID}' is not visible and no tagged AWS resources or IAM connect roles from its run are left."
+            echo "Spacelift stack '${STACK_ID}' is not visible and no tagged AWS resources or IAM roles from its run are left."
             echo "::warning::Only AWS was checked for run ${run_id}. Snowflake, Firestore and GitHub org secrets from it, if any, were not checked."
             exit 0
           fi

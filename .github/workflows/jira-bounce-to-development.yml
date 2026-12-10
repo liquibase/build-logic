@@ -252,7 +252,7 @@ jobs:
 
       - name: Get the docs-agent-jira secret from vault
         if: steps.scan.outputs.has_targets == 'true'
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: docs-agent-jira
           caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}

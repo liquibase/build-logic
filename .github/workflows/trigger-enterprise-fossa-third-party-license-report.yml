@@ -34,7 +34,7 @@ jobs:
       VERSION_INPUT: ${{ github.event.inputs.version_number_for_3p_fossa_report_generation }}
     steps:
       - name: Get the GitHub token from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: liquibot-github-pat
           caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
@@ -52,7 +52,7 @@ jobs:
           fi
 
       - name: Dispatch an action and get the run ID
-        uses: codex-/return-dispatch@16fa9d14771c4d56ae0196bbda1d3c17f7f3650f # v3
+        uses: codex-/return-dispatch@dd352db2be5d18e1b8e1731826d4a4c394e38b5f # v3
         id: return_dispatch
         continue-on-error: true
         with:
@@ -90,7 +90,7 @@ jobs:
         shell: bash
 
       - name: Await Run ID ${{ steps.return_dispatch.outputs.run_id }}
-        uses: Codex-/await-remote-run@1fd400f3e2033480390bd521e6626b24365c9c20 # v1
+        uses: Codex-/await-remote-run@a56c556e6434d2d7ec9438dc656143b39532324e # v1
         with:
           token: ${{ env.LIQUIBOT_PAT_GPM_ACCESS }}
           run_id: ${{ steps.return_dispatch.outputs.run_id }}
@@ -105,7 +105,7 @@ jobs:
     needs: wait-for-fossa-report-generation
     steps:
       - name: Get the cloudflare-r2 secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: cloudflare-r2
           caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_R2_BUILD_LOGIC_ROLE_ARN }}
@@ -113,7 +113,7 @@ jobs:
           role: vault-grouped-cloudflare-r2-4
 
       - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: liquibase/build-logic
           ref: main
@@ -182,7 +182,7 @@ jobs:
 
 
       - name: Upload CSV to Artifacts
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enterprise_report
           path: ./enterprise_report.csv
@@ -207,10 +207,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Get the GitHub token from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@6c859460e8a7d0037e5755bf974f6a6bd773af03 # main
         with:
           group: liquibot-github-pat
           caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}

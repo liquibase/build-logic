@@ -446,6 +446,11 @@ jobs:
           # stack_id arrives empty when the runner masks part of the stack name and drops
           # the deploy job's output, so fall back to the id this run recorded in state.
           echo "stack_id=${STACK_ID:-${STATE_STACK}}" >> "$GITHUB_OUTPUT"
+          # The stack-gone check in "Destroy ephemeral infra" needs the stack's space.
+          STATE_SPACE="$(printf '%s' "${STATE_JSON}" | jq -r '
+            [.values.root_module.resources[]? | select(.address == "spacelift_stack.stack") | .values.space_id?]
+            | map(select(. != null and . != "")) | first // ""')"
+          echo "space_id=${STATE_SPACE}" >> "$GITHUB_OUTPUT"
           if [ "${MANAGED}" -eq 0 ]; then
             if [ -n "${STATE_RUN_ID}" ]; then
               # A cross-run destroy (the scheduled reaper, which only ever targets a stack
@@ -490,6 +495,7 @@ jobs:
         id: destroy_infra
         env:
           STACK_ID: ${{ steps.verify-state.outputs.stack_id }}
+          SPACE_ID: ${{ steps.verify-state.outputs.space_id }}
           TF_VAR_stack_id: ${{ steps.verify-state.outputs.stack_id }}
           SPACELIFT_API_KEY_ENDPOINT: ${{ env.SPACELIFT_API_KEY_ENDPOINT }}
           SPACELIFT_API_KEY_ID: ${{ env.SPACELIFT_API_KEY_ID }}
@@ -514,14 +520,22 @@ jobs:
           # TECHOPS-1774: a re-run after a partial stack teardown finds the stack gone,
           # and its Spacelift-managed infra state with it, so no task can run on it.
           # spacectl prints the same "could not be found" when the API key cannot see the
-          # stack, so this path does not prove the stack was deleted.
+          # stack, so the path is taken only when the key can read the stack's space.
           # It checks only AWS: resources tagged gh_run_id, EC2 instances that are not
-          # terminated (the tagging API still lists those for a while) and the run's IAM
-          # roles by name (it skips IAM roles). Snowflake, Firestore and GitHub org secrets are not.
+          # terminated, and the run's IAM roles by name (the tagging API does not return
+          # IAM roles, and keeps listing deleted instances and volumes for a while).
+          # Snowflake, Firestore and GitHub org secrets are not checked.
           if ! show_out="$(spacectl stack show --id "${STACK_ID}" 2>&1)"; then
             if ! grep -q "could not be found" <<<"${show_out}"; then
               echo "${show_out}"
               echo "::error::Could not check whether Spacelift stack '${STACK_ID}' still exists."
+              exit 1
+            fi
+            if [ -z "${SPACE_ID}" ] || ! space_out="$(curl -sf -X POST "${SPACELIFT_API_KEY_ENDPOINT}/graphql" \
+              -H "Authorization: Bearer ${TF_TOKEN_spacelift_io}" -H 'Content-Type: application/json' \
+              -d "$(jq -nc --arg id "${SPACE_ID}" '{query:"query($id: ID!){ space(id: $id){ id } }",variables:{id:$id}}')")" \
+              || [ "$(jq -r '.data.space.id // empty' <<<"${space_out}")" != "${SPACE_ID}" ]; then
+              echo "::error::Spacelift stack '${STACK_ID}' could not be found, and the API key cannot read its space '${SPACE_ID:-<unknown>}', so it may still exist. Check the key's access before removing anything."
               exit 1
             fi
             run_id="${STACK_ID##*-}"
@@ -531,7 +545,7 @@ jobs:
               echo "::error::Spacelift stack '${STACK_ID}' is not visible and the AWS resources tagged with its run could not be listed."
               exit 1
             fi
-            left="$(tr '\t' '\n' <<<"${arns}" | grep -v -e ':instance/' -e '^$' || true)"
+            left="$(tr '\t' '\n' <<<"${arns}" | grep -v -e ':instance/' -e ':volume/' -e '^$' || true)"
             if ! instances="$(aws ec2 describe-instances --region us-east-1 \
               --filters "Name=tag:gh_run_id,Values=${run_id}" \
               "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" \

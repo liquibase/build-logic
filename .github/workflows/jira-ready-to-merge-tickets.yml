@@ -71,6 +71,14 @@ jobs:
     outputs:
       tickets: ${{ steps.read.outputs.tickets }}
     steps:
+      # The vault's caller shard admits the caller from any branch (TECHOPS-1300); this file reads
+      # Jira only for the caller's main, so a branch cannot read another project as liquibot.
+      - name: Refuse runs outside the caller's main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::jira-ready-to-merge-tickets.yml runs only from the caller's main branch, not $GITHUB_REF"
+          exit 1
+
       # Only the account and its token: the group also holds a read-scoped token
       # this job does not use (the development panel API is not a documented REST
       # API, so it is read on the site URL with the classic token, as

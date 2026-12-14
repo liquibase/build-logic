@@ -1,0 +1,231 @@
+name: "Jira: tickets in Ready to Merge"
+
+# Reusable workflow. Reads, as the liquibot Jira account, the tickets of one
+# project that sit in "Ready to Merge", with when each last entered that status
+# and the pull requests the Jira development panel links to it. Read-only: it
+# never comments on or moves a ticket.
+#
+# TECHOPS-1872. liquibase-platform's ready-to-merge-reminder.yml calls it and
+# turns the result into a daily Slack reminder; the rules (business time, merge
+# readiness, mentions) live there. Keeping the Jira read here means the caller
+# needs no Jira credential: only this file, run from a caller on main, can read
+# /vault/grouped/docs-agent-jira (caller shard, TECHOPS-1300).
+#
+# Caller pattern:
+#
+#   jobs:
+#     tickets:
+#       permissions:
+#         id-token: write
+#         contents: read
+#       uses: liquibase/build-logic/.github/workflows/jira-ready-to-merge-tickets.yml@main
+#       with:
+#         project_key: NTT
+#       secrets:
+#         VAULT_AWS_ACCOUNT_ID: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+#         VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
+#
+# Output `tickets`, a JSON list, one entry per ticket:
+#   key, url, summary, assignee ({accountId, displayName} or null),
+#   enteredAt     the latest changelog entry into the ticket's current status
+#                 (the issue's creation time if the changelog has none),
+#   pullRequests  [{url, title, branch, status}] from the development panel,
+#                 only those whose title or branch carries the ticket key: the
+#                 panel also lists PRs that merely mention the key in a
+#                 description or commit (NTT-2028 showed 14, 11 of them other
+#                 tickets'). status is the panel's OPEN, MERGED or DECLINED.
+#   pullRequestsError  why the panel could not be read, or null. The ticket is
+#                 still returned, so the caller can show it instead of dropping it.
+#
+# The Jira URL is fixed, not an input: the job holds the liquibot token, and a
+# caller must not be able to send it to another host.
+# Performs NO checkout.
+
+on:
+  workflow_call:
+    inputs:
+      project_key:
+        description: "Jira project key. The Ready to Merge status is shared by several projects, so the project filter is what keeps the list to one team's board."
+        required: false
+        type: string
+        default: "NTT"
+    secrets:
+      VAULT_AWS_ACCOUNT_ID:
+        description: "AWS account that holds the vault."
+        required: true
+      VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN:
+        description: "The caller's docs-agent-jira caller role (TECHOPS-1300)."
+        required: true
+    outputs:
+      tickets:
+        description: "JSON list of the tickets in Ready to Merge (see the header of this file)."
+        value: ${{ jobs.read.outputs.tickets }}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tickets: ${{ steps.read.outputs.tickets }}
+    steps:
+      # Only the account and its token: the group also holds a read-scoped token
+      # this job does not use (the development panel API is not a documented REST
+      # API, so it is read on the site URL with the classic token, as
+      # jira-bounce-to-development.yml does).
+      - name: Get the liquibot Jira credentials from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: docs-agent-jira
+          keys: DOCS_AGENT_JIRA_USER DOCS_AGENT_JIRA_API_TOKEN
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+
+      - name: Read the tickets in Ready to Merge
+        id: read
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECT_KEY: ${{ inputs.project_key }}
+          JIRA_BASE_URL: https://datical.atlassian.net
+          JIRA_EMAIL: ${{ env.DOCS_AGENT_JIRA_USER }}
+          JIRA_TOKEN: ${{ env.DOCS_AGENT_JIRA_API_TOKEN }}
+        with:
+          script: |
+            const STATUS = 'Ready to Merge';
+            const project = (process.env.PROJECT_KEY || '').trim();
+            if (!/^[A-Z][A-Z0-9]{1,9}$/.test(project)) {
+              core.setFailed(`project_key '${project}' is not a Jira project key.`);
+              return;
+            }
+            const base = process.env.JIRA_BASE_URL;
+            if (!process.env.JIRA_EMAIL || !process.env.JIRA_TOKEN) {
+              core.setFailed('DOCS_AGENT_JIRA_USER or DOCS_AGENT_JIRA_API_TOKEN not set in /vault/grouped/docs-agent-jira');
+              return;
+            }
+            const headers = {
+              Authorization: `Basic ${Buffer.from(`${process.env.JIRA_EMAIL}:${process.env.JIRA_TOKEN}`).toString('base64')}`,
+              Accept: 'application/json',
+            };
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+            // GET only. 429 and 5xx are retried with backoff (Retry-After when
+            // Jira sends one); anything else fails at once.
+            async function get(path, params = {}) {
+              const url = new URL(path, base);
+              for (const [k, v] of Object.entries(params)) {
+                if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+              }
+              for (let attempt = 1; ; attempt++) {
+                let resp;
+                try {
+                  resp = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+                } catch (e) {
+                  if (attempt >= 4) throw new Error(`GET ${url.pathname}: ${e.message}`);
+                  await sleep(2000 * attempt);
+                  continue;
+                }
+                if (resp.ok) return resp.json();
+                const body = (await resp.text()).slice(0, 300);
+                if ((resp.status !== 429 && resp.status < 500) || attempt >= 4) {
+                  throw new Error(`GET ${url.pathname}: ${resp.status} ${body}`);
+                }
+                const retryAfter = Number(resp.headers.get('retry-after')) * 1000;
+                await sleep(Math.min(retryAfter || 2000 * attempt, 30000));
+              }
+            }
+
+            // ---- Tickets in the status ------------------------------------
+            const issues = [];
+            let nextPageToken;
+            do {
+              const page = await get('/rest/api/3/search/jql', {
+                jql: `project = "${project}" AND status = "${STATUS}" ORDER BY key ASC`,
+                fields: 'summary,assignee,status,created',
+                maxResults: 100,
+                nextPageToken,
+              });
+              issues.push(...(page.issues || []));
+              nextPageToken = page.isLast === false ? page.nextPageToken : undefined;
+            } while (nextPageToken);
+            console.log(`${issues.length} ${project} tickets in ${STATUS}.`);
+
+            // ---- When did each last enter it? -----------------------------
+            // Matched on the status id of the ticket's current status, so a
+            // renamed status still matches. A read error fails the run: without
+            // the date no rule can be applied.
+            async function enteredAt(issue) {
+              const statusId = issue.fields.status && issue.fields.status.id;
+              let latest = null;
+              for (let startAt = 0; ; ) {
+                const page = await get(`/rest/api/3/issue/${issue.key}/changelog`, { startAt, maxResults: 100 });
+                const values = page.values || [];
+                for (const history of values) {
+                  if ((history.items || []).some(i => i.fieldId === 'status' && String(i.to) === String(statusId))) {
+                    if (!latest || Date.parse(history.created) > Date.parse(latest)) latest = history.created;
+                  }
+                }
+                startAt += values.length;
+                if (page.isLast !== false || values.length === 0) break;
+              }
+              return latest || issue.fields.created;
+            }
+
+            // ---- Pull requests on the development panel --------------------
+            // The panel names its GitHub integration by an instance type
+            // (today oAuth-com.github.integration.production; "GitHub" returns
+            // nothing), so the summary call says which types to ask for.
+            const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            async function pullRequests(issue) {
+              const keyRe = new RegExp(`(?<![A-Za-z0-9])${escapeRegex(issue.key)}(?![0-9])`, 'i');
+              const summary = await get('/rest/dev-status/latest/issue/summary', { issueId: issue.id });
+              const types = Object.keys(
+                (summary.summary && summary.summary.pullrequest && summary.summary.pullrequest.byInstanceType) || {}
+              );
+              const prs = [];
+              for (const applicationType of types) {
+                const detail = await get('/rest/dev-status/latest/issue/detail', {
+                  issueId: issue.id, applicationType, dataType: 'pullrequest',
+                });
+                for (const d of detail.detail || []) {
+                  for (const pr of d.pullRequests || []) {
+                    const branch = (pr.source && pr.source.branch) || '';
+                    if (!keyRe.test(pr.name || '') && !keyRe.test(branch)) continue;
+                    prs.push({ url: pr.url, title: pr.name || '', branch, status: pr.status });
+                  }
+                }
+              }
+              return prs;
+            }
+
+            const tickets = [];
+            for (const issue of issues) {
+              const f = issue.fields;
+              const ticket = {
+                key: issue.key,
+                url: `${base}/browse/${issue.key}`,
+                summary: f.summary || '',
+                assignee: f.assignee ? { accountId: f.assignee.accountId, displayName: f.assignee.displayName } : null,
+                enteredAt: await enteredAt(issue),
+                pullRequests: [],
+                pullRequestsError: null,
+              };
+              try {
+                ticket.pullRequests = await pullRequests(issue);
+              } catch (e) {
+                ticket.pullRequestsError = e.message;
+                core.warning(`${issue.key}: could not read the development panel: ${e.message}`);
+              }
+              console.log(`${ticket.key}: in ${STATUS} since ${ticket.enteredAt}, ${ticket.pullRequests.length} linked PRs`);
+              tickets.push(ticket);
+            }
+
+            core.setOutput('tickets', JSON.stringify(tickets));
+            await core.summary
+              .addHeading(`${project} tickets in ${STATUS}`, 2)
+              .addRaw(tickets.length
+                ? tickets.map(t => `- ${t.key} since ${t.enteredAt}, ${t.pullRequests.length} linked PRs${t.pullRequestsError ? ' (panel error)' : ''}`).join('\n') + '\n'
+                : 'None.\n')
+              .write();

@@ -34,7 +34,8 @@ name: "Jira: tickets in Ready to Merge"
 #                 description or commit. base is the branch it targets (an
 #                 epic branch under the NTT epic process); status is the
 #                 panel's OPEN, MERGED or DECLINED.
-#   pullRequestsError  why the panel could not be read, or null. The ticket is
+#   pullRequestsError  why the panel could not be read, wholly or in part (errors
+#                 it reported, or its time budget ran out), or null. The ticket is
 #                 still returned, so the caller can show it instead of dropping it.
 #
 # This file takes no Jira URL input, so a caller cannot send the liquibot token
@@ -109,8 +110,9 @@ jobs:
             const sleep = ms => new Promise(r => setTimeout(r, ms));
 
             // GET only. 429 and 5xx are retried with backoff (Retry-After when
-            // Jira sends one); anything else fails at once.
-            async function get(path, params = {}) {
+            // Jira sends one); anything else fails at once. No retry starts past
+            // `deadline` (epoch ms).
+            async function get(path, params = {}, deadline = Infinity) {
               const url = new URL(path, base);
               for (const [k, v] of Object.entries(params)) {
                 if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
@@ -126,8 +128,11 @@ jobs:
                 } catch (e) {
                   error = e.message;
                 }
-                if (!retryable || attempt >= 4) throw new Error(`GET ${url.pathname}: ${error}`);
-                await sleep(Math.min(retryAfter || 2000 * attempt, 30000));
+                const wait = Math.min(retryAfter || 2000 * attempt, 30000);
+                if (!retryable || attempt >= 4 || Date.now() + wait > deadline) {
+                  throw new Error(`GET ${url.pathname}: ${error}`);
+                }
+                await sleep(wait);
               }
             }
 
@@ -174,15 +179,26 @@ jobs:
             // nothing), so the summary call says which types to ask for.
             // A key is <project>-<digits>, with the project checked above, so it
             // needs no regex escaping.
+            // The panel answers 200 with an `errors` list when an integration
+            // cannot be read; those are returned so an empty list is not taken
+            // for "no PRs". Panel reads share one time budget, so a hanging
+            // panel cannot run the job into its timeout and lose every ticket.
+            const panelDeadline = Date.now() + 5 * 60 * 1000;
+            const panelErrors = body => (body?.errors || [])
+              .map(e => (typeof e === 'string' ? e : e?.error || e?.message || JSON.stringify(e)));
             async function pullRequests(issue) {
               const keyRe = new RegExp(`(?<![A-Za-z0-9])${issue.key}(?![0-9])`, 'i');
-              const summary = await get('/rest/dev-status/latest/issue/summary', { issueId: issue.id });
+              const panelGet = (what, params) => {
+                if (Date.now() > panelDeadline) throw new Error('skipped: the development panel time budget ran out');
+                return get(`/rest/dev-status/latest/issue/${what}`, params, panelDeadline);
+              };
+              const summary = await panelGet('summary', { issueId: issue.id });
+              const errors = panelErrors(summary);
               const types = Object.keys(summary.summary?.pullrequest?.byInstanceType ?? {});
               const prs = [];
               for (const applicationType of types) {
-                const detail = await get('/rest/dev-status/latest/issue/detail', {
-                  issueId: issue.id, applicationType, dataType: 'pullrequest',
-                });
+                const detail = await panelGet('detail', { issueId: issue.id, applicationType, dataType: 'pullrequest' });
+                errors.push(...panelErrors(detail));
                 for (const d of detail.detail || []) {
                   for (const pr of d.pullRequests || []) {
                     const title = pr.name || '';
@@ -192,7 +208,7 @@ jobs:
                   }
                 }
               }
-              return prs;
+              return { prs, errors };
             }
 
             const tickets = [];
@@ -208,7 +224,12 @@ jobs:
                 pullRequestsError: null,
               };
               try {
-                ticket.pullRequests = await pullRequests(issue);
+                const { prs, errors } = await pullRequests(issue);
+                ticket.pullRequests = prs;
+                if (errors.length) {
+                  ticket.pullRequestsError = errors.join('; ');
+                  core.warning(`${issue.key}: the development panel reported errors: ${ticket.pullRequestsError}`);
+                }
               } catch (e) {
                 ticket.pullRequestsError = e.message;
                 core.warning(`${issue.key}: could not read the development panel: ${e.message}`);

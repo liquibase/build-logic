@@ -1,0 +1,466 @@
+name: "Jira: Advance ticket to Ready for Test"
+
+# Reusable workflow (TECHOPS-1875), the forward half of jira-bounce-to-development.yml.
+# Moves a ticket from Code Review to Ready for Test once every open PR naming it in
+# `repositories` is approved, green on its head commit and conflict-free; otherwise keeps
+# one status comment on it. A Ready for Test ticket that stops passing gets a comment and
+# is never moved back. Callers, vault groups and dry run: README.md, "Jira: Advance ticket
+# to Ready for Test".
+#
+# Events: workflow_run, schedule, workflow_dispatch only, all from the caller's default
+# branch, so the job never has a pull-request OIDC subject (the org App key's vault role
+# refuses those). PR events reach it through a permission-less trigger workflow in the
+# caller whose completion fires workflow_run. Performs NO checkout.
+
+on:
+  workflow_call:
+    inputs:
+      project_keys:
+        description: "Comma-separated Jira project keys matched in PR titles, branches and bodies, as jira-bounce-to-development.yml does."
+        type: string
+        default: "NTT"
+      repositories:
+        description: "Comma-separated repositories of the caller's owner whose open PRs count. All of a ticket's open PRs in them must pass."
+        type: string
+        required: true
+      dry_run:
+        description: "Comment and write the job summary, never transition or assign. Anything but false is a dry run."
+        type: boolean
+        default: true
+      ticket:
+        description: "workflow_dispatch only: one ticket key to check. Empty: sweep every ticket in Code Review or Ready for Test."
+        type: string
+        default: ""
+    secrets:
+      VAULT_AWS_ACCOUNT_ID:
+        description: "AWS account that holds the vault."
+        required: true
+      VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN:
+        description: "Caller role for docs-agent-jira (TECHOPS-1300), set on the caller by vault-manager."
+        required: false
+      VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN:
+        description: "Caller role for github-app-liquibase (TECHOPS-1300), set on the caller by vault-manager."
+        required: false
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  advance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One queue per repository: GitHub groups are per repository, so nothing serialises
+    # a platform run with a pro run; the status re-read before the transition covers that.
+    # queue: max keeps up to 100 pending runs instead of replacing the pending one; past that
+    # GitHub cancels new runs, and the hourly sweep catches up.
+    concurrency:
+      group: jira-advance-to-ready-for-test
+      cancel-in-progress: false
+      queue: max
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       !contains(fromJSON('["skipped","cancelled"]'), github.event.workflow_run.conclusion) &&
+       github.event.workflow_run.actor.login != 'dependabot[bot]' &&
+       contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event.workflow_run.event))
+    steps:
+      - name: Find the tickets to check
+        id: find
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECT_KEYS: ${{ inputs.project_keys }}
+          TICKET: ${{ inputs.ticket }}
+        with:
+          retries: 3
+          script: |
+            const projectKeys = process.env.PROJECT_KEYS.split(',').map(s => s.trim()).filter(Boolean);
+            // The keys go into JQL unescaped later: accept only real Jira project keys, before any secret is read.
+            const badKeys = projectKeys.filter(k => !/^[A-Za-z][A-Za-z0-9_]*$/.test(k));
+            if (badKeys.length) return core.setFailed(`project_keys holds values that are not Jira project keys: ${badKeys.join(', ')}`);
+            const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const keyRegex = new RegExp(`\\b(?:${projectKeys.map(esc).join('|')})-\\d+\\b`, 'gi');
+            const keysOf = pr => [pr.title, pr.head?.ref, pr.body]
+              .flatMap(s => (s || '').match(keyRegex) || []).map(k => k.toUpperCase());
+            const { owner, repo } = context.repo;
+            const same = (a, b) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+            const event = context.eventName;
+            let keys = [];
+            let sweep = false;
+            if (event === 'schedule') {
+              sweep = true;
+            } else if (event === 'workflow_dispatch') {
+              const ticket = (process.env.TICKET || '').trim().toUpperCase();
+              if (!ticket) sweep = true;
+              else if (keysOf({ title: ticket }).join() === ticket) keys = [ticket];
+              else return core.setFailed(`'${ticket}' is not a ticket key of ${projectKeys.join(', ')}.`);
+            } else if (event === 'workflow_run') {
+              const run = context.payload.workflow_run;
+              let prs = [];
+              // pull_requests can list PRs of other repositories whose head is this one's branch: skip them.
+              const here = (run.pull_requests ?? []).filter(p => !p.base?.repo?.name || same(p.base.repo.name, repo));
+              for (const { number } of here) prs.push((await github.rest.pulls.get({ owner, repo, pull_number: number })).data);
+              if (!prs.length) prs = (await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: run.head_sha })).data;
+              // Closed PRs too: closing the PR that held a ticket back re-checks it (only open PRs count there).
+              for (const pr of prs) keys.push(...keysOf(pr));
+            } else {
+              return core.setFailed(`Unsupported event '${event}'. Use workflow_run, schedule or workflow_dispatch; PR events reach this workflow through a permission-less trigger workflow and workflow_run.`);
+            }
+            keys = [...new Set(keys)].sort();
+            console.log(sweep ? 'Sweep.' : `Tickets: ${keys.join(', ') || '(none)'}`);
+            core.setOutput('keys', JSON.stringify(keys));
+            core.setOutput('sweep', String(sweep));
+            core.setOutput('has_work', String(sweep || keys.length > 0));
+
+      - name: Get the docs-agent-jira secret from vault
+        id: jira-vault
+        if: steps.find.outputs.has_work == 'true'
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: docs-agent-jira
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          keys: DOCS_AGENT_JIRA_USER DOCS_AGENT_JIRA_API_TOKEN
+
+      - name: Get the github-app-liquibase secret from vault
+        id: app-vault
+        if: steps.find.outputs.has_work == 'true'
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: github-app-liquibase
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          keys: LIQUIBASE_GITHUB_APP_ID LIQUIBASE_GITHUB_APP_PRIVATE_KEY
+
+      # Reads PRs, reviews, checks and statuses of every listed repository; nothing else.
+      - name: Get a read-only token for the listed repositories
+        id: token
+        if: steps.find.outputs.has_work == 'true'
+        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        with:
+          app-id: ${{ env.LIQUIBASE_GITHUB_APP_ID }}
+          private-key: ${{ env.LIQUIBASE_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repositories }}
+          permission-pull-requests: read
+          permission-checks: read
+          permission-statuses: read
+
+      - name: Check the tickets and move the ready ones
+        id: advance
+        if: steps.find.outputs.has_work == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECT_KEYS: ${{ inputs.project_keys }}
+          REPOSITORIES: ${{ inputs.repositories }}
+          # Fixed here, not inputs: the vault roles admit a caller's run from any of its
+          # branches, so a caller must not choose where liquibot's token goes or which
+          # move it makes (TECHOPS-421: one stage, Code Review to Ready for Test only).
+          SOURCE_STATUS: "Code Review"
+          TARGET_STATUS: "Ready for Test"
+          TESTER_FIELD: customfield_10702
+          JIRA_BASE_URL: https://datical.atlassian.net
+          DRY_RUN: ${{ inputs.dry_run }}
+          KEYS: ${{ steps.find.outputs.keys }}
+          SWEEP: ${{ steps.find.outputs.sweep }}
+          JIRA_EMAIL: ${{ env.DOCS_AGENT_JIRA_USER }}
+          JIRA_TOKEN: ${{ env.DOCS_AGENT_JIRA_API_TOKEN }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          retries: 3
+          script: |
+            const env = process.env;
+            const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
+            const projectKeys = list(env.PROJECT_KEYS);
+            const repos = list(env.REPOSITORIES);
+            const source = env.SOURCE_STATUS.trim();
+            const target = env.TARGET_STATUS.trim();
+            const testerField = env.TESTER_FIELD.trim();
+            const dryRun = env.DRY_RUN !== 'false';
+            const owner = context.repo.owner;
+            const same = (a, b) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            if (!env.JIRA_EMAIL || !env.JIRA_TOKEN) {
+              return core.setFailed('DOCS_AGENT_JIRA_USER or DOCS_AGENT_JIRA_API_TOKEN not set in /vault/grouped/docs-agent-jira');
+            }
+            const auth = `Basic ${Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_TOKEN}`).toString('base64')}`;
+            const baseUrl = env.JIRA_BASE_URL.replace(/\/$/, '');
+
+            // Idempotent calls retry on 429, 5xx and network errors; a POST that creates
+            // something (comment, transition) never does: it could duplicate.
+            async function jira(method, path, body, idempotent = method !== 'POST') {
+              for (let attempt = 1; ; attempt++) {
+                let resp;
+                let err;
+                try {
+                  resp = await fetch(`${baseUrl}${path}`, {
+                    method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000),
+                    headers: { Authorization: auth, Accept: 'application/json', 'Content-Type': 'application/json' },
+                  });
+                  if (resp.ok) { const t = await resp.text(); return t ? JSON.parse(t) : null; }
+                } catch (e) { err = e; }
+                if (!idempotent || attempt >= 3 || !(err || resp.status === 429 || resp.status >= 500)) {
+                  // status: the HTTP status Jira answered with, absent when no answer came.
+                  throw Object.assign(new Error(`${method} ${path}: ${err ? err.message : `${resp.status} ${(await resp.text()).slice(0, 300)}`}`), { status: err ? undefined : resp.status });
+                }
+                await sleep((Number(resp?.headers.get('retry-after')) || 2 * attempt) * 1000);
+              }
+            }
+
+            // ---- ADF: a lead paragraph and one bullet per PR ----
+            const txt = (text, href) => (href ? { type: 'text', text, marks: [{ type: 'link', attrs: { href } }] } : { type: 'text', text });
+            const para = nodes => ({ type: 'paragraph', content: nodes });
+            const doc = (lead, lines = []) => ({ type: 'doc', version: 1, content: [para(lead),
+              ...(lines.length ? [{ type: 'bulletList', content: lines.map(l => ({ type: 'listItem', content: [para(l)] })) }] : [])] });
+            const adfText = n => !n ? '' : n.type === 'text' ? n.text : n.type === 'emoji' ? (n.attrs?.text ?? '')
+              : (n.content ?? []).map(adfText).join(n.type === 'doc' || n.type === 'bulletList' ? '\n' : '');
+            const STATUS = 'Ready for Test check';
+            const REGRESSION = 'Ready for Test regression';
+            const MOVED = 'All linked PRs approved and green';
+            const WOULD = `would move to ${target} now`;
+            const PASSED = 'every linked PR passed when liquibot last checked';
+
+            // ---- Open PRs of every repository, indexed by ticket key (read once, when first needed) ----
+            const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const keyRegex = new RegExp(`\\b(?:${projectKeys.map(esc).join('|')})-\\d+\\b`, 'gi');
+            const keysOf = pr => [pr.title, pr.head?.ref, pr.body]
+              .flatMap(s => (s || '').match(keyRegex) || []).map(k => k.toUpperCase());
+            let linked;
+            const linkedPrs = () => (linked ??= (async () => {
+              const index = new Map();
+              for (const repo of repos) {
+                for (const pr of await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 })) {
+                  for (const k of new Set(keysOf(pr))) index.set(k, [...(index.get(k) ?? []), { repo, number: pr.number, url: pr.html_url }]);
+                }
+              }
+              return index;
+            })());
+
+            // ---- One PR against its repository's rules ----
+            const OK = new Set(['success', 'neutral', 'skipped']);
+            const names = a => { const u = [...new Set(a)]; return u.length > 8 ? `${u.slice(0, 8).join(', ')} and ${u.length - 8} more` : u.join(', '); };
+            const PR_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){
+              isDraft mergeable reviewDecision headRefOid latestOpinionatedReviews(first:100){nodes{state author{login}}}}}}`;
+            async function evaluate({ repo, number, url }) {
+              let pr;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                pr = (await github.graphql(PR_QUERY, { owner, repo, number })).repository.pullRequest;
+                if (pr.mergeable !== 'UNKNOWN' || attempt === 3) break;
+                await sleep(1500 * attempt);
+              }
+              const sha = pr.headRefOid;
+              const reasons = [];
+              if (pr.isDraft) reasons.push('draft');
+              if (pr.mergeable === 'CONFLICTING') reasons.push('conflicts');
+              if (pr.mergeable === 'UNKNOWN') reasons.push('mergeability not computed yet');
+              const by = state => pr.latestOpinionatedReviews.nodes.filter(r => r.state === state).map(r => r.author?.login ?? 'ghost');
+              const changes = by('CHANGES_REQUESTED');
+              if (changes.length) reasons.push(`changes requested by ${changes.join(', ')}`);
+              // reviewDecision is null when the base branch requires no review: one approval then counts.
+              else if (pr.reviewDecision === null ? !by('APPROVED').length : pr.reviewDecision !== 'APPROVED') reasons.push('missing approval');
+              const params = { owner, repo, ref: sha, per_page: 100 };
+              const [runs, { data: combined }, allSuites] = await Promise.all([
+                github.paginate(github.rest.checks.listForRef, params),
+                github.rest.repos.getCombinedStatusForRef(params),
+                github.paginate(github.rest.checks.listSuitesForRef, params),
+              ]);
+              const failing = [];
+              const pending = [];
+              for (const r of runs) {
+                if (r.status !== 'completed') pending.push(r.name);
+                else if (!OK.has(r.conclusion)) failing.push(r.name);
+              }
+              for (const s of combined.statuses) {
+                if (s.state === 'pending') pending.push(s.context);
+                else if (s.state !== 'success') failing.push(s.context);
+              }
+              // A job behind `needs` has no check run until it is queued, but its workflow's
+              // suite stays open. Only queued suites with no check run (never started) are ignored;
+              // a pending, waiting or requested suite is a run held by concurrency or an approval.
+              const suites = allSuites.filter(s => s.app?.slug === 'github-actions');
+              const running = suites.filter(s => s.status !== 'completed' && (s.status !== 'queued' || s.latest_check_runs_count > 0));
+              // A run cancelled (or gone stale) before any job, usually by a newer run's concurrency, hides nothing.
+              const dead = suites.filter(s => s.status === 'completed' && !s.latest_check_runs_count && !OK.has(s.conclusion) && !['cancelled', 'stale'].includes(s.conclusion));
+              if (failing.length) reasons.push(`failing checks: ${names(failing)}`);
+              if (dead.length) reasons.push(`${dead.length} workflow run(s) that started no job (${names(dead.map(s => s.conclusion))})`);
+              // No names: the status comment then changes once per push, not on every check that finishes.
+              if (pending.length || running.length) {
+                reasons.push('checks still running');
+                console.log(`${repo}#${number}: running: ${names(pending) || `${running.length} workflow run(s)`}`);
+              }
+              return { repo, number, url, sha7: sha.slice(0, 7), approvers: by('APPROVED'), reasons, ready: reasons.length === 0 };
+            }
+            const ref = r => txt(`${r.repo}#${r.number}`, r.url);
+            const line = r => [ref(r), txt(` (${r.sha7}): ${r.ready ? `approved by ${r.approvers.join(', ')}, checks green, no conflicts` : r.reasons.join('; ')}`)];
+
+            // ---- Jira comments written by liquibot ----
+            let me;
+            async function botComments(key) {
+              me ??= (await jira('GET', '/rest/api/3/myself')).accountId;
+              const out = [];
+              for (let startAt = 0; ;) {
+                const page = await jira('GET', `/rest/api/3/issue/${key}/comment?orderBy=created&startAt=${startAt}&maxResults=100`);
+                out.push(...page.comments.filter(c => c.author?.accountId === me));
+                startAt += page.comments.length;
+                if (!page.comments.length || startAt >= page.total) return out;
+              }
+            }
+            // One status comment: keep the oldest, delete duplicates (a race with the
+            // other repository's run), edit only when the text changes.
+            async function upsertStatus(key, existing, body) {
+              const [keep, ...dupes] = existing;
+              // 404: the other repository's run deleted the same duplicate first.
+              for (const d of dupes) await jira('DELETE', `/rest/api/3/issue/${key}/comment/${d.id}`).catch(e => { if (e.status !== 404) throw e; });
+              if (!keep) return jira('POST', `/rest/api/3/issue/${key}/comment`, { body });
+              // notifyUsers=false: an edit would otherwise email the assignee, the reporter and the watchers.
+              if (adfText(keep.body) !== adfText(body)) return jira('PUT', `/rest/api/3/issue/${key}/comment/${keep.id}?notifyUsers=false`, { body });
+            }
+
+            // ---- One ticket ----
+            async function handle(key) {
+              const issue = await jira('GET', `/rest/api/3/issue/${key}?fields=status,assignee,${testerField}`);
+              const status = issue.fields.status.name;
+              if (!same(status, source) && !same(status, target)) return `in ${status}: not touched`;
+              const links = (await linkedPrs()).get(key) ?? [];
+              if (!links.length) return `in ${status}: no open linked PR in ${repos.join(', ')}`;
+              const results = await Promise.all(links.map(evaluate));
+              const ready = results.every(r => r.ready);
+              const report = lead => doc([txt(lead)], results.map(line));
+
+              if (same(status, target)) {
+                const mine = (await botComments(key)).map(c => ({ ...c, text: adfText(c.body) }));
+                // "Stops passing" needs a passing state liquibot saw: its move comment, a dry-run "would
+                // move", or a status comment rewritten from one. Against it, a check that fails, a lost
+                // approval, a conflict, a draft, or a PR head it never named (QA would test other code) is
+                // said once; checks that only run say nothing. In dry run it goes to the summary only.
+                const TRANSIENT = new Set(['checks still running', 'mergeability not computed yet']);
+                // Only from this stay in Ready for Test: when the status comment says the ticket did not pass
+                // (it waited in Code Review, or a person moved it failing), older passing comments are from
+                // an earlier stay and do not count.
+                const status0 = mine.find(c => c.text.includes(STATUS));
+                const statusPasses = status0 && [WOULD, PASSED, `moved to ${target}; see`].some(m => status0.text.includes(m));
+                const since = status0 && !statusPasses ? Date.parse(status0.updated ?? status0.created) : 0;
+                const passed = mine.filter(c => [MOVED, WOULD, PASSED].some(m => c.text.includes(m)) && !(Date.parse(c.updated ?? c.created) < since));
+                const named = (cs, r) => cs.some(c => c.text.includes(`${r.repo}#${r.number} (${r.sha7}`));
+                // New commits: a head the passing state did not name (marked in the text); reported once.
+                const fresh = passed.length ? results.filter(r => !named(passed, r)) : [];
+                const pushed = fresh.filter(r => !named(mine.filter(c => c.text.includes(REGRESSION)), r));
+                const broken = passed.length ? results.filter(r => r.reasons.some(x => !TRANSIENT.has(x))) : [];
+                let outcome = `in ${status}: ${ready ? 'still passes' : passed.length ? 'checks still running, nothing to report' : 'never seen passing by liquibot, nothing to report'}`;
+                if (broken.length || pushed.length) {
+                  // Only lasting reasons, so checks that finish do not make it a new state to report.
+                  const lasting = r => r.reasons.filter(x => !TRANSIENT.has(x));
+                  const body = doc([txt(`⚠️ ${REGRESSION}: a linked PR of this ticket ${broken.length ? 'no longer passes' : 'has new commits'} since it moved to ${target}. It was not moved back.`)],
+                    results.map(r => [ref(r), txt(` (${r.sha7}): ${lasting(r).join('; ') || 'nothing failing'}${fresh.includes(r) ? ' (new commits)' : ''}`)]));
+                  const last = mine.filter(c => c.text.includes(REGRESSION)).pop();
+                  outcome = `in ${status}: regression already reported`;
+                  if (last?.text !== adfText(body)) {
+                    if (dryRun) outcome = `in ${status}: would report a regression (dry run): ${results.map(r => `${r.repo}#${r.number}`).join(', ')}`;
+                    else {
+                      await jira('POST', `/rest/api/3/issue/${key}/comment`, { body });
+                      outcome = `in ${status}: regression reported`;
+                    }
+                  }
+                }
+                // Live only (dry run leaves "would move" for the comparison). When every PR passes and no passing
+                // comment names all the heads yet, the status comment records it with the heads: the reference for a
+                // later push or failure, also for a ticket a person moved. Otherwise a comment still saying "stays in
+                // Code Review" or "would move" (a person moved the ticket) is rewritten to say where it is. Only an
+                // existing comment is edited, silently; a ticket liquibot never commented on gets no new one.
+                const stale = mine.filter(c => c.text.includes(STATUS));
+                const heads = results.map(r => [ref(r), txt(` (${r.sha7})`)]);
+                if (!dryRun && ready && !pushed.length && stale.length && !(passed.length && !fresh.length)) {
+                  await upsertStatus(key, stale, doc([txt(`✅ ${STATUS}: this ticket is in ${target}; ${PASSED}.`)], heads));
+                } else if (!dryRun && stale.length && !stale[0].text.startsWith(`✅ ${STATUS}`)) {
+                  await upsertStatus(key, stale, doc([txt(`✅ ${STATUS}: this ticket is in ${target}${stale[0].text.includes(WOULD) ? `; ${PASSED}` : ''}.`)], heads));
+                }
+                return outcome;
+              }
+
+              const statusComments = (await botComments(key)).filter(c => adfText(c.body).includes(STATUS));
+              if (!ready) {
+                // Dry run comments only once a ticket would move; a ticket that never would stays in the summary.
+                if (dryRun && !statusComments.length) return `in ${status}: waits, no comment in dry run (${results.filter(r => !r.ready).map(r => `${r.repo}#${r.number}`).join(', ')})`;
+                await upsertStatus(key, statusComments, report(`⏳ ${STATUS}: this ticket stays in ${source} until every open linked PR is approved, green and conflict-free.`));
+                return `in ${status}: waits (${results.filter(r => !r.ready).map(r => `${r.repo}#${r.number}`).join(', ')})`;
+              }
+              const tester = issue.fields[testerField];
+              const assignee = issue.fields.assignee;
+              if (dryRun) {
+                await upsertStatus(key, statusComments, report(`🧪 ${STATUS} (dry run): every open linked PR is approved, green and conflict-free, so this ticket would move to ${target} now${tester ? ` and be assigned to ${tester.displayName}` : ''}. Nothing was changed.`));
+                return `in ${status}: would move to ${target} (dry run)`;
+              }
+
+              // Re-read right before writing: a run in another repository may have moved it.
+              const now = (await jira('GET', `/rest/api/3/issue/${key}?fields=status`)).fields.status.name;
+              if (!same(now, source)) return `now in ${now}: left alone`;
+              const { transitions = [] } = await jira('GET', `/rest/api/3/issue/${key}/transitions`);
+              const move = transitions.find(t => same(t.to?.name, target));
+              if (!move) throw new Error(`no transition to '${target}' from '${now}' (available: ${transitions.map(t => t.to?.name).join(', ') || 'none'})`);
+              try {
+                await jira('POST', `/rest/api/3/issue/${key}/transitions`, { transition: { id: move.id } });
+              } catch (e) {
+                // A timeout can hide a transition Jira did apply: then finish the assignment and comment,
+                // which no later run would do (it would only see a ticket that still passes).
+                const after = (await jira('GET', `/rest/api/3/issue/${key}?fields=status`)).fields.status.name;
+                if (!same(after, target)) throw e;
+                // A 4xx means Jira refused this POST, so a run in the other repository moved the
+                // ticket in between; that run assigns and comments.
+                if (e.status >= 400 && e.status < 500) return `now in ${after}: moved by another run`;
+              }
+              let who = tester ? `assigned to ${tester.displayName}` : `kept assignee ${assignee?.displayName ?? '(unassigned)'} (Tester is empty)`;
+              let assignError;
+              if (tester && assignee?.accountId !== tester.accountId) {
+                try { await jira('PUT', `/rest/api/3/issue/${key}/assignee`, { accountId: tester.accountId }); } catch (e) { assignError = e; who = `could not assign ${tester.displayName}, see the workflow run`; }
+              }
+              const prs = results.flatMap((r, i) => [...(i ? [txt(', ')] : []), ref(r), txt(` (${r.sha7}, approved by ${r.approvers.join(', ')})`)]);
+              // A failed comment POST must not leave the status comment saying the ticket stays in
+              // Code Review: no later run touches it again (it would only see a ticket that still passes).
+              let commentError;
+              const moved = doc([txt(`✅ ${MOVED}: `), ...prs, txt(`. Moved to ${target} (was ${status}), ${who}.`)]);
+              // The other repository's run may have moved the same ticket a moment earlier (the live
+              // workflow also offers Ready for Test -> Ready for Test): post the same text once.
+              const said = (await botComments(key)).some(c => adfText(c.body) === adfText(moved) && Date.now() - Date.parse(c.created) < 10 * 60_000);
+              try {
+                if (!said) await jira('POST', `/rest/api/3/issue/${key}/comment`, { body: moved });
+              } catch (e) { commentError = e; }
+              if (statusComments.length) await upsertStatus(key, statusComments, doc([txt(commentError ? `✅ ${STATUS}: moved to ${target}, ${who}.` : `✅ ${STATUS}: moved to ${target}; see the comment below.`)]));
+              if (commentError) throw commentError;
+              if (assignError) throw assignError;
+              return `moved to ${target}, ${who}`;
+            }
+
+            // ---- Which tickets ----
+            let keys = JSON.parse(env.KEYS || '[]');
+            if (env.SWEEP === 'true') {
+              // Ready for Test too: a check that fails after a push is a regression even when no
+              // listed workflow reported it.
+              const jql = `project in (${projectKeys.map(k => `"${k}"`).join(', ')}) AND status in ("${source}", "${target}")`;
+              keys = [];
+              for (let next; ;) {
+                const page = await jira('POST', '/rest/api/3/search/jql', { jql, fields: ['status'], maxResults: 100, nextPageToken: next }, true);
+                keys.push(...page.issues.map(i => i.key));
+                next = page.nextPageToken;
+                if (page.isLast || !next) break;
+              }
+            }
+
+            const rows = [];
+            let failed = 0;
+            for (const key of keys) {
+              try {
+                const outcome = await handle(key);
+                rows.push([key, outcome]);
+                console.log(`${key}: ${outcome}`);
+              } catch (e) {
+                failed++;
+                rows.push([key, `error: ${e.message}`]);
+                core.error(`${key}: ${e.message}`);
+              }
+            }
+            await core.summary.addHeading(`Jira: advance to ${target}${dryRun ? ' (dry run)' : ''}`, 2)
+              .addRaw(rows.length ? rows.map(([k, o]) => `- ${k}: ${o}`).join('\n') + '\n' : 'No ticket to check.\n').write();
+            if (failed) core.setFailed(`${failed} ticket(s) failed; see the log.`);

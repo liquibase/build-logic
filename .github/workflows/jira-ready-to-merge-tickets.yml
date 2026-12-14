@@ -119,7 +119,7 @@ jobs:
                 let error, retryAfter, retryable = true;
                 try {
                   const resp = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
-                  if (resp.ok) return resp.json();
+                  if (resp.ok) return await resp.json();
                   error = `${resp.status} ${(await resp.text()).slice(0, 300)}`;
                   retryable = resp.status === 429 || resp.status >= 500;
                   retryAfter = Number(resp.headers.get('retry-after')) * 1000;

@@ -8,8 +8,9 @@ name: "Jira: tickets in Ready to Merge"
 # TECHOPS-1872. liquibase-platform's ready-to-merge-reminder.yml calls it and
 # turns the result into a daily Slack reminder; the rules (business time, merge
 # readiness, mentions) live there. Keeping the Jira read here means the caller
-# needs no Jira credential: only this file, run from a caller on main, can read
-# /vault/grouped/docs-agent-jira (caller shard, TECHOPS-1300).
+# needs no Jira credential. The vault admits a caller listed in docs-agent-jira's
+# caller shards running this file from build-logic main, from any caller branch
+# (TECHOPS-1300); the guard step below is what limits it to the caller's main.
 #
 # Caller pattern:
 #

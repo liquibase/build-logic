@@ -31,25 +31,22 @@ name: "Jira: tickets in Ready to Merge"
 #   pullRequests  [{url, title, branch, base, status}] from the development panel,
 #                 only those whose title or branch carries the ticket key: the
 #                 panel also lists PRs that merely mention the key in a
-#                 description or commit (NTT-2028 showed 14, 11 of them other
-#                 tickets'). base is the branch it targets (an epic branch
-#                 under the NTT epic process); status is the panel's OPEN,
-#                 MERGED or DECLINED.
+#                 description or commit. base is the branch it targets (an
+#                 epic branch under the NTT epic process); status is the
+#                 panel's OPEN, MERGED or DECLINED.
 #   pullRequestsError  why the panel could not be read, or null. The ticket is
 #                 still returned, so the caller can show it instead of dropping it.
 #
-# The Jira URL is fixed, not an input: the job holds the liquibot token, and a
-# caller must not be able to send it to another host.
-# Performs NO checkout.
+# This file takes no Jira URL input, so a caller cannot send the liquibot token
+# it holds to another host.
 
 on:
   workflow_call:
     inputs:
       project_key:
         description: "Jira project key. The Ready to Merge status is shared by several projects, so the project filter is what keeps the list to one team's board."
-        required: false
+        required: true
         type: string
-        default: "NTT"
     secrets:
       VAULT_AWS_ACCOUNT_ID:
         description: "AWS account that holds the vault."
@@ -90,18 +87,17 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PROJECT_KEY: ${{ inputs.project_key }}
-          JIRA_BASE_URL: https://datical.atlassian.net
           JIRA_EMAIL: ${{ env.DOCS_AGENT_JIRA_USER }}
           JIRA_TOKEN: ${{ env.DOCS_AGENT_JIRA_API_TOKEN }}
         with:
           script: |
             const STATUS = 'Ready to Merge';
+            const base = 'https://datical.atlassian.net';
             const project = (process.env.PROJECT_KEY || '').trim();
             if (!/^[A-Z][A-Z0-9]{1,9}$/.test(project)) {
               core.setFailed(`project_key '${project}' is not a Jira project key.`);
               return;
             }
-            const base = process.env.JIRA_BASE_URL;
             if (!process.env.JIRA_EMAIL || !process.env.JIRA_TOKEN) {
               core.setFailed('DOCS_AGENT_JIRA_USER or DOCS_AGENT_JIRA_API_TOKEN not set in /vault/grouped/docs-agent-jira');
               return;
@@ -120,20 +116,17 @@ jobs:
                 if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
               }
               for (let attempt = 1; ; attempt++) {
-                let resp;
+                let error, retryAfter, retryable = true;
                 try {
-                  resp = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+                  const resp = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+                  if (resp.ok) return resp.json();
+                  error = `${resp.status} ${(await resp.text()).slice(0, 300)}`;
+                  retryable = resp.status === 429 || resp.status >= 500;
+                  retryAfter = Number(resp.headers.get('retry-after')) * 1000;
                 } catch (e) {
-                  if (attempt >= 4) throw new Error(`GET ${url.pathname}: ${e.message}`);
-                  await sleep(2000 * attempt);
-                  continue;
+                  error = e.message;
                 }
-                if (resp.ok) return resp.json();
-                const body = (await resp.text()).slice(0, 300);
-                if ((resp.status !== 429 && resp.status < 500) || attempt >= 4) {
-                  throw new Error(`GET ${url.pathname}: ${resp.status} ${body}`);
-                }
-                const retryAfter = Number(resp.headers.get('retry-after')) * 1000;
+                if (!retryable || attempt >= 4) throw new Error(`GET ${url.pathname}: ${error}`);
                 await sleep(Math.min(retryAfter || 2000 * attempt, 30000));
               }
             }
@@ -155,17 +148,18 @@ jobs:
 
             // ---- When did each last enter it? -----------------------------
             // Matched on the status id of the ticket's current status, so a
-            // renamed status still matches. A read error fails the run: without
-            // the date no rule can be applied.
+            // renamed status still matches. The changelog comes oldest first, so
+            // the last match is the latest entry. A read error fails the run:
+            // without the date no rule can be applied.
             async function enteredAt(issue) {
-              const statusId = issue.fields.status && issue.fields.status.id;
+              const statusId = String(issue.fields.status?.id);
               let latest = null;
               for (let startAt = 0; ; ) {
                 const page = await get(`/rest/api/3/issue/${issue.key}/changelog`, { startAt, maxResults: 100 });
                 const values = page.values || [];
                 for (const history of values) {
-                  if ((history.items || []).some(i => i.fieldId === 'status' && String(i.to) === String(statusId))) {
-                    if (!latest || Date.parse(history.created) > Date.parse(latest)) latest = history.created;
+                  if ((history.items || []).some(i => i.fieldId === 'status' && String(i.to) === statusId)) {
+                    latest = history.created;
                   }
                 }
                 startAt += values.length;
@@ -178,13 +172,12 @@ jobs:
             // The panel names its GitHub integration by an instance type
             // (today oAuth-com.github.integration.production; "GitHub" returns
             // nothing), so the summary call says which types to ask for.
-            const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            // A key is <project>-<digits>, with the project checked above, so it
+            // needs no regex escaping.
             async function pullRequests(issue) {
-              const keyRe = new RegExp(`(?<![A-Za-z0-9])${escapeRegex(issue.key)}(?![0-9])`, 'i');
+              const keyRe = new RegExp(`(?<![A-Za-z0-9])${issue.key}(?![0-9])`, 'i');
               const summary = await get('/rest/dev-status/latest/issue/summary', { issueId: issue.id });
-              const types = Object.keys(
-                (summary.summary && summary.summary.pullrequest && summary.summary.pullrequest.byInstanceType) || {}
-              );
+              const types = Object.keys(summary.summary?.pullrequest?.byInstanceType ?? {});
               const prs = [];
               for (const applicationType of types) {
                 const detail = await get('/rest/dev-status/latest/issue/detail', {
@@ -192,15 +185,10 @@ jobs:
                 });
                 for (const d of detail.detail || []) {
                   for (const pr of d.pullRequests || []) {
-                    const branch = (pr.source && pr.source.branch) || '';
-                    if (!keyRe.test(pr.name || '') && !keyRe.test(branch)) continue;
-                    prs.push({
-                      url: pr.url,
-                      title: pr.name || '',
-                      branch,
-                      base: (pr.destination && pr.destination.branch) || '',
-                      status: pr.status,
-                    });
+                    const title = pr.name || '';
+                    const branch = pr.source?.branch || '';
+                    if (!keyRe.test(title) && !keyRe.test(branch)) continue;
+                    prs.push({ url: pr.url, title, branch, base: pr.destination?.branch || '', status: pr.status });
                   }
                 }
               }

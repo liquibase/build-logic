@@ -378,13 +378,9 @@ Every user-controllable input (`inputs.version`, `inputs.release_tag`, event pay
 
 ## Jira: tickets in Ready to Merge
 
-`jira-ready-to-merge-tickets.yml` ([TECHOPS-1872](https://datical.atlassian.net/browse/TECHOPS-1872)) reads, as the liquibot account (`/vault/grouped/docs-agent-jira`, user and classic token only), the tickets of one project in Ready to Merge and returns them as the `tickets` output: key, summary, assignee, when the ticket last entered the status, and the development panel's pull requests whose title or branch carries the key. It never writes to Jira. liquibase-platform's `ready-to-merge-reminder.yml` calls it for NTT and posts the daily reminder; the rules live there.
+`jira-ready-to-merge-tickets.yml` ([TECHOPS-1872](https://datical.atlassian.net/browse/TECHOPS-1872)) reads, as the liquibot account, the tickets of one project in Ready to Merge and returns them as the `tickets` output (fields in the file's header). It never writes to Jira. liquibase-platform's `ready-to-merge-reminder.yml` calls it for NTT and posts the daily reminder; the rules live there.
 
-| Input | Default | Description |
-|---|---|---|
-| `project_key` | `NTT` | Jira project. The status is shared by several projects. |
-
-Callers pass `VAULT_AWS_ACCOUNT_ID` and `VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN`. The vault trusts this file only for callers listed in `docs-agent-jira`'s caller shards (liquibase-infrastructure `vault-manager/grouped-secrets.json`), from `main`, so a new caller needs an entry there first.
+Callers pass `project_key` (required: the status is shared by several projects) and the secrets `VAULT_AWS_ACCOUNT_ID` and `VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN`. The vault trusts this file only for callers listed in `docs-agent-jira`'s caller shards (liquibase-infrastructure `vault-manager/grouped-secrets.json`), from `main`, so a new caller needs an entry there first.
 
 ## Requirements
 

@@ -17,7 +17,6 @@ name: "Jira: tickets in Ready to Merge"
 #     tickets:
 #       permissions:
 #         id-token: write
-#         contents: read
 #       uses: liquibase/build-logic/.github/workflows/jira-ready-to-merge-tickets.yml@main
 #       with:
 #         project_key: NTT
@@ -29,11 +28,13 @@ name: "Jira: tickets in Ready to Merge"
 #   key, url, summary, assignee ({accountId, displayName} or null),
 #   enteredAt     the latest changelog entry into the ticket's current status
 #                 (the issue's creation time if the changelog has none),
-#   pullRequests  [{url, title, branch, status}] from the development panel,
+#   pullRequests  [{url, title, branch, base, status}] from the development panel,
 #                 only those whose title or branch carries the ticket key: the
 #                 panel also lists PRs that merely mention the key in a
 #                 description or commit (NTT-2028 showed 14, 11 of them other
-#                 tickets'). status is the panel's OPEN, MERGED or DECLINED.
+#                 tickets'). base is the branch it targets (an epic branch
+#                 under the NTT epic process); status is the panel's OPEN,
+#                 MERGED or DECLINED.
 #   pullRequestsError  why the panel could not be read, or null. The ticket is
 #                 still returned, so the caller can show it instead of dropping it.
 #
@@ -61,9 +62,9 @@ on:
         description: "JSON list of the tickets in Ready to Merge (see the header of this file)."
         value: ${{ jobs.read.outputs.tickets }}
 
+# Vault OIDC only: no checkout, and the script never calls GitHub.
 permissions:
   id-token: write
-  contents: read
 
 jobs:
   read:
@@ -193,7 +194,13 @@ jobs:
                   for (const pr of d.pullRequests || []) {
                     const branch = (pr.source && pr.source.branch) || '';
                     if (!keyRe.test(pr.name || '') && !keyRe.test(branch)) continue;
-                    prs.push({ url: pr.url, title: pr.name || '', branch, status: pr.status });
+                    prs.push({
+                      url: pr.url,
+                      title: pr.name || '',
+                      branch,
+                      base: (pr.destination && pr.destination.branch) || '',
+                      status: pr.status,
+                    });
                   }
                 }
               }

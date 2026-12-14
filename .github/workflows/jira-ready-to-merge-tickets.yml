@@ -98,8 +98,11 @@ jobs:
           PROJECT_KEY: ${{ inputs.project_key }}
           JIRA_EMAIL: ${{ env.DOCS_AGENT_JIRA_USER }}
           JIRA_TOKEN: ${{ env.DOCS_AGENT_JIRA_API_TOKEN }}
+          # Masked by the runner like every secret: redacted from the output below.
+          VAULT_AWS_ACCOUNT_ID: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
         with:
           script: |
+            const started = Date.now();
             const STATUS = 'Ready to Merge';
             const base = 'https://datical.atlassian.net';
             const project = (process.env.PROJECT_KEY || '').trim();
@@ -193,7 +196,9 @@ jobs:
             // Panel reads share one time budget, so a hanging panel cannot run
             // the job into its timeout and lose every ticket. The budget starts
             // once every changelog has been read, so slow changelog reads do not
-            // use it up.
+            // use it up, but it never runs past 7 minutes after the script
+            // started, so with a last request's 30 s it still ends inside the
+            // job's 10-minute timeout.
             let panelDeadline = Infinity;
             const panelErrors = body => [...(body?.errors || []), ...(body?.configErrors || [])]
               .map(e => (typeof e === 'string' ? e : e?.error || e?.message || JSON.stringify(e)));
@@ -236,7 +241,7 @@ jobs:
               });
             }
 
-            panelDeadline = Date.now() + 5 * 60 * 1000;
+            panelDeadline = Math.min(Date.now() + 5 * 60 * 1000, started + 7 * 60 * 1000);
             for (const [i, issue] of issues.entries()) {
               const ticket = tickets[i];
               try {
@@ -255,9 +260,14 @@ jobs:
 
             // The runner drops a job output that contains a masked value, which
             // would hand the caller an empty string. Ticket text could quote the
-            // liquibot account, so redact the vault values before setting it.
+            // liquibot account or the vault's AWS account ID (also in the role
+            // ARN secret), so redact those values, and the URL-encoded form the
+            // runner masks too, before setting it.
             let output = JSON.stringify(tickets);
-            for (const secret of [process.env.JIRA_EMAIL, process.env.JIRA_TOKEN]) {
+            const secrets = [process.env.JIRA_TOKEN, process.env.JIRA_EMAIL, process.env.VAULT_AWS_ACCOUNT_ID]
+              .filter(Boolean)
+              .flatMap(s => [s, encodeURIComponent(s)]);
+            for (const secret of secrets) {
               output = output.split(secret).join('[redacted]');
             }
             core.setOutput('tickets', output);

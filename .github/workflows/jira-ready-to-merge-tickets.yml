@@ -180,11 +180,14 @@ jobs:
             // A key is <project>-<digits>, with the project checked above, so it
             // needs no regex escaping.
             // The panel answers 200 with an `errors` list when an integration
-            // cannot be read; those are returned so an empty list is not taken
-            // for "no PRs". Panel reads share one time budget, so a hanging
-            // panel cannot run the job into its timeout and lose every ticket.
-            const panelDeadline = Date.now() + 5 * 60 * 1000;
-            const panelErrors = body => (body?.errors || [])
+            // cannot be read, and a `configErrors` list when one is misconfigured;
+            // both are returned so an empty list is not taken for "no PRs".
+            // Panel reads share one time budget, so a hanging panel cannot run
+            // the job into its timeout and lose every ticket. The budget starts
+            // once every changelog has been read, so slow changelog reads do not
+            // use it up.
+            let panelDeadline = Infinity;
+            const panelErrors = body => [...(body?.errors || []), ...(body?.configErrors || [])]
               .map(e => (typeof e === 'string' ? e : e?.error || e?.message || JSON.stringify(e)));
             async function pullRequests(issue) {
               const keyRe = new RegExp(`(?<![A-Za-z0-9])${issue.key}(?![0-9])`, 'i');
@@ -214,7 +217,7 @@ jobs:
             const tickets = [];
             for (const issue of issues) {
               const f = issue.fields;
-              const ticket = {
+              tickets.push({
                 key: issue.key,
                 url: `${base}/browse/${issue.key}`,
                 summary: f.summary || '',
@@ -222,7 +225,12 @@ jobs:
                 enteredAt: await enteredAt(issue),
                 pullRequests: [],
                 pullRequestsError: null,
-              };
+              });
+            }
+
+            panelDeadline = Date.now() + 5 * 60 * 1000;
+            for (const [i, issue] of issues.entries()) {
+              const ticket = tickets[i];
               try {
                 const { prs, errors } = await pullRequests(issue);
                 ticket.pullRequests = prs;
@@ -235,10 +243,16 @@ jobs:
                 core.warning(`${issue.key}: could not read the development panel: ${e.message}`);
               }
               console.log(`${ticket.key}: in ${STATUS} since ${ticket.enteredAt}, ${ticket.pullRequests.length} linked PRs`);
-              tickets.push(ticket);
             }
 
-            core.setOutput('tickets', JSON.stringify(tickets));
+            // The runner drops a job output that contains a masked value, which
+            // would hand the caller an empty string. Ticket text could quote the
+            // liquibot account, so redact the vault values before setting it.
+            let output = JSON.stringify(tickets);
+            for (const secret of [process.env.JIRA_EMAIL, process.env.JIRA_TOKEN]) {
+              output = output.split(secret).join('[redacted]');
+            }
+            core.setOutput('tickets', output);
             await core.summary
               .addHeading(`${project} tickets in ${STATUS}`, 2)
               .addRaw(tickets.length

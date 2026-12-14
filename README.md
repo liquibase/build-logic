@@ -380,7 +380,7 @@ Every user-controllable input (`inputs.version`, `inputs.release_tag`, event pay
 
 `jira-ready-to-merge-tickets.yml` ([TECHOPS-1872](https://datical.atlassian.net/browse/TECHOPS-1872)) reads, as the liquibot account, the tickets of one project in Ready to Merge and returns them as the `tickets` output (fields in the file's header). It never writes to Jira. liquibase-platform's `ready-to-merge-reminder.yml` calls it for NTT and posts the daily reminder; the rules live there.
 
-Callers pass `project_key` (required: the status is shared by several projects) and the secrets `VAULT_AWS_ACCOUNT_ID` and `VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN`. The vault trusts this file (from build-logic `main`) only for callers listed in `docs-agent-jira`'s caller shards (liquibase-infrastructure `vault-manager/grouped-secrets.json`), so a new caller needs an entry there first. The shard admits the caller from any branch; the workflow itself refuses any caller ref but `main`.
+Callers pass `project_key` (required: the status is shared by several projects) and the secrets `VAULT_AWS_ACCOUNT_ID` and `VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN`. The vault trusts this file (from build-logic `main`) only for callers listed in `docs-agent-jira`'s caller shards (liquibase-infrastructure `vault-manager/grouped-secrets.json`), so a new caller needs an entry there first. The shard admits the caller from any branch; the workflow itself refuses any caller ref but `main`, and refuses a caller whose default branch is not `main`.
 
 ## Requirements
 

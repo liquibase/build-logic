@@ -85,7 +85,7 @@ jobs:
       result: ${{ steps.run.outputs.result || 'FAIL' }}
     steps:
       # The scripts come from build-logic at the ref this workflow runs from, also when another repo calls it.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: liquibase/build-logic
           ref: ${{ github.repository == 'liquibase/build-logic' && github.sha || 'main' }}
@@ -96,7 +96,7 @@ jobs:
       - name: Assume the fips-rhel role
         id: aws
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.FIPS_RHEL_ROLE_ARN }}
           aws-region: us-east-1
@@ -149,7 +149,7 @@ jobs:
 
       - name: Keep the report and the console output
         if: always()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fips-rhel-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fips-rhel

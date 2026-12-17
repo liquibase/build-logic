@@ -269,7 +269,16 @@ jobs:
               ]);
               const failing = [];
               const pending = [];
+              // `latest` only dedupes within a check suite: a run a newer run of the same check on this head
+              // superseded (a failed `label` before the label was added) must not count. Keep the newest per app and name.
+              const newest = new Map();
               for (const r of runs) {
+                const k = `${r.app?.id}/${r.name}`;
+                const prev = newest.get(k);
+                const at = x => [Date.parse(x.started_at) || 0, x.id ?? 0];
+                if (!prev || at(r) > at(prev)) newest.set(k, r);
+              }
+              for (const r of newest.values()) {
                 if (r.status !== 'completed') pending.push(r.name);
                 else if (!OK.has(r.conclusion)) failing.push(r.name);
               }
@@ -312,8 +321,8 @@ jobs:
             // other repository's run), edit only when the text changes.
             async function upsertStatus(key, existing, body) {
               const [keep, ...dupes] = existing;
-              // 404: the other repository's run deleted the same duplicate first.
-              for (const d of dupes) await jira('DELETE', `/rest/api/3/issue/${key}/comment/${d.id}`).catch(e => { if (e.status !== 404) throw e; });
+              // 404: the other repository's run deleted the same duplicate first. 403: no Delete Own Comments; warn, do not fail every run.
+              for (const d of dupes) await jira('DELETE', `/rest/api/3/issue/${key}/comment/${d.id}`).catch(e => { if (e.status === 403) core.warning(`${key}: liquibot may not delete its own comments here (Delete Own Comments); duplicate ${d.id} left`); else if (e.status !== 404) throw e; });
               if (!keep) return jira('POST', `/rest/api/3/issue/${key}/comment`, { body });
               // notifyUsers=false: an edit would otherwise email the assignee, the reporter and the watchers.
               if (adfText(keep.body) !== adfText(body)) return jira('PUT', `/rest/api/3/issue/${key}/comment/${keep.id}?notifyUsers=false`, { body });

@@ -173,6 +173,21 @@ test("skips a workflow_run payload entry that belongs to another repository's PR
   assert.deepEqual(asked, [7]);
 });
 
+test('a failed check run that a newer run of the same check superseded does not block', async () => {
+  const run = (id, at, conclusion, name = 'label') => ({ id, name, app: { id: 15368 }, status: 'completed', conclusion, started_at: at });
+  const { jira } = await advance({ platform: [readyPr(1, 'NTT-1', 'a1', { runs: [
+    run(1, '2026-12-14T21:33:00Z', 'failure'), run(2, '2026-12-14T21:34:00Z', 'success'),
+    run(4, '2026-12-14T21:30:00Z', 'success', 'Test Java 21'), run(3, '2026-12-14T21:36:00Z', 'success', 'Test Java 21')] })] });
+  assert.equal(jira.issues['NTT-1'].status, 'Ready for Test');
+});
+
+test('the newest run of a check decides, also when it is the one that failed', async () => {
+  const run = (id, at, conclusion) => ({ id, name: 'label', app: { id: 15368 }, status: 'completed', conclusion, started_at: at });
+  const { jira } = await advance({ platform: [readyPr(1, 'NTT-1', 'a1', { runs: [run(2, '2026-12-14T21:34:00Z', 'failure'), run(1, '2026-12-14T21:33:00Z', 'success')] })] });
+  assert.equal(jira.issues['NTT-1'].status, 'Code Review');
+  assert.match(comments(jira, 'NTT-1')[0], /failing checks: label/);
+});
+
 test('mergeability that settles on a retry counts', async () => {
   const { jira, github } = await advance({ platform: [readyPr(1, 'NTT-1', 'a1', { mergeable: ['UNKNOWN', 'MERGEABLE'] })] });
   assert.equal(jira.issues['NTT-1'].status, 'Ready for Test');
@@ -253,6 +268,14 @@ test('cleans a duplicate status comment left by a run in the other repository', 
   const { jira } = await advance({ issue: { comments: [mk('1'), mk('2')] }, platform: [readyPr(1, 'NTT-1', 'a1', { isDraft: true })] });
   assert.deepEqual(jira.issues['NTT-1'].comments.map(c => c.id), ['1']);
   assert.equal(jira.calls.filter(c => c.method === 'DELETE').length, 1);
+});
+
+test('a 403 on deleting a duplicate status comment is a warning, not a failed run', async () => {
+  const mk = id => ({ id, author: { accountId: BOT }, body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: '⏳ Ready for Test check: x' }] }] } });
+  const { jira, core } = await advance({ issue: { comments: [mk('1'), mk('2')] }, platform: [readyPr(1, 'NTT-1', 'a1', { isDraft: true })], jiraOpts: { fail: { 'DELETE /rest/api/3/issue/NTT-1/comment/2$': 403 } } });
+  assert.equal(core.failed, null);
+  assert.ok(core.warnings.some(w => /Delete Own Comments/.test(w)));
+  assert.equal(jira.issues['NTT-1'].comments.length, 2);
 });
 
 test('treats an emoji node Jira stored for the leading emoji as the same text', async () => {

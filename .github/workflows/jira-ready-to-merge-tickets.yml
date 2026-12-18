@@ -1,0 +1,287 @@
+name: "Jira: tickets in Ready to Merge"
+
+# Reusable workflow. Reads, as the liquibot Jira account, the tickets of one
+# project that sit in "Ready to Merge", with when each last entered that status
+# and the pull requests the Jira development panel links to it. Read-only: it
+# never comments on or moves a ticket.
+#
+# TECHOPS-1872. liquibase-platform's ready-to-merge-reminder.yml calls it and
+# turns the result into a daily Slack reminder; the rules (business time, merge
+# readiness, mentions) live there. Keeping the Jira read here means the caller
+# needs no Jira credential. The vault admits a caller listed in docs-agent-jira's
+# caller shards running this file from build-logic main, from any caller branch
+# (TECHOPS-1300); the guard step below is what limits it to the caller's main.
+#
+# Caller pattern:
+#
+#   jobs:
+#     tickets:
+#       permissions:
+#         id-token: write
+#       uses: liquibase/build-logic/.github/workflows/jira-ready-to-merge-tickets.yml@main
+#       with:
+#         project_key: NTT
+#       secrets:
+#         VAULT_AWS_ACCOUNT_ID: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+#         VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
+#
+# Output `tickets`, a JSON list, one entry per ticket:
+#   key, url, summary, assignee ({accountId, displayName} or null),
+#   enteredAt     the latest changelog entry into the ticket's current status
+#                 (the issue's creation time if the changelog has none),
+#   pullRequests  [{url, title, branch, base, status}] from the development panel,
+#                 only those whose title or branch carries the ticket key: the
+#                 panel also lists PRs that merely mention the key in a
+#                 description or commit. base is the branch it targets (an
+#                 epic branch under the NTT epic process); status is the
+#                 panel's OPEN, MERGED or DECLINED.
+#   pullRequestsError  why the panel could not be read, wholly or in part (errors
+#                 it reported, or its time budget ran out), or null. The ticket is
+#                 still returned, so the caller can show it instead of dropping it.
+#
+# This file takes no Jira URL input, so a caller cannot send the liquibot token
+# it holds to another host.
+
+on:
+  workflow_call:
+    inputs:
+      project_key:
+        description: "Jira project key. The Ready to Merge status is shared by several projects, so the project filter is what keeps the list to one team's board."
+        required: true
+        type: string
+    secrets:
+      VAULT_AWS_ACCOUNT_ID:
+        description: "AWS account that holds the vault."
+        required: true
+      VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN:
+        description: "The caller's docs-agent-jira caller role (TECHOPS-1300)."
+        required: true
+    outputs:
+      tickets:
+        description: "JSON list of the tickets in Ready to Merge (see the header of this file)."
+        value: ${{ jobs.read.outputs.tickets }}
+
+# Vault OIDC only: no checkout, and the script never calls GitHub.
+permissions:
+  id-token: write
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tickets: ${{ steps.read.outputs.tickets }}
+    steps:
+      # The vault's caller shard admits the caller from any branch (TECHOPS-1300); this file reads
+      # Jira only for the caller's main, so a branch cannot read another project as liquibot.
+      # main must also be the default branch: in a repo on master, anyone who can push could create
+      # an unprotected branch named main. A schedule event has no repository in its payload, but it
+      # always runs on the default branch, so the ref check alone covers it.
+      - name: Refuse runs outside the caller's main branch
+        if: >-
+          github.ref != 'refs/heads/main'
+          || (github.event.repository.default_branch && github.event.repository.default_branch != 'main')
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "::error::jira-ready-to-merge-tickets.yml runs only from the caller's main branch, when main is its default branch; not $GITHUB_REF (default branch: ${DEFAULT_BRANCH:-unknown})"
+          exit 1
+
+      # Only the account and its token: the group also holds a read-scoped token
+      # this job does not use (the development panel API is not a documented REST
+      # API, so it is read on the site URL with the classic token, as
+      # jira-bounce-to-development.yml does).
+      - name: Get the liquibot Jira credentials from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: docs-agent-jira
+          keys: DOCS_AGENT_JIRA_USER DOCS_AGENT_JIRA_API_TOKEN
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+
+      - name: Read the tickets in Ready to Merge
+        id: read
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECT_KEY: ${{ inputs.project_key }}
+          JIRA_EMAIL: ${{ env.DOCS_AGENT_JIRA_USER }}
+          JIRA_TOKEN: ${{ env.DOCS_AGENT_JIRA_API_TOKEN }}
+          # Masked by the runner like every secret: redacted from the output below.
+          VAULT_AWS_ACCOUNT_ID: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+        with:
+          script: |
+            const started = Date.now();
+            const STATUS = 'Ready to Merge';
+            const base = 'https://datical.atlassian.net';
+            const project = (process.env.PROJECT_KEY || '').trim();
+            if (!/^[A-Z][A-Z0-9]{1,9}$/.test(project)) {
+              core.setFailed(`project_key '${project}' is not a Jira project key.`);
+              return;
+            }
+            if (!process.env.JIRA_EMAIL || !process.env.JIRA_TOKEN) {
+              core.setFailed('DOCS_AGENT_JIRA_USER or DOCS_AGENT_JIRA_API_TOKEN not set in /vault/grouped/docs-agent-jira');
+              return;
+            }
+            const headers = {
+              Authorization: `Basic ${Buffer.from(`${process.env.JIRA_EMAIL}:${process.env.JIRA_TOKEN}`).toString('base64')}`,
+              Accept: 'application/json',
+            };
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+            // GET only. 429 and 5xx are retried with backoff (Retry-After when
+            // Jira sends one); anything else fails at once. No retry starts past
+            // `deadline` (epoch ms).
+            async function get(path, params = {}, deadline = Infinity) {
+              const url = new URL(path, base);
+              for (const [k, v] of Object.entries(params)) {
+                if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+              }
+              for (let attempt = 1; ; attempt++) {
+                let error, retryAfter, retryable = true;
+                try {
+                  const resp = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+                  if (resp.ok) return await resp.json();
+                  error = `${resp.status} ${(await resp.text()).slice(0, 300)}`;
+                  retryable = resp.status === 429 || resp.status >= 500;
+                  retryAfter = Number(resp.headers.get('retry-after')) * 1000;
+                } catch (e) {
+                  error = e.message;
+                }
+                const wait = Math.min(retryAfter || 2000 * attempt, 30000);
+                if (!retryable || attempt >= 4 || Date.now() + wait > deadline) {
+                  throw new Error(`GET ${url.pathname}: ${error}`);
+                }
+                await sleep(wait);
+              }
+            }
+
+            // ---- Tickets in the status ------------------------------------
+            const issues = [];
+            let nextPageToken;
+            do {
+              const page = await get('/rest/api/3/search/jql', {
+                jql: `project = "${project}" AND status = "${STATUS}" ORDER BY key ASC`,
+                fields: 'summary,assignee,status,created',
+                maxResults: 100,
+                nextPageToken,
+              });
+              issues.push(...(page.issues || []));
+              nextPageToken = page.isLast === false ? page.nextPageToken : undefined;
+            } while (nextPageToken);
+            console.log(`${issues.length} ${project} tickets in ${STATUS}.`);
+
+            // ---- When did each last enter it? -----------------------------
+            // Matched on the status id of the ticket's current status, so a
+            // renamed status still matches. The changelog comes oldest first, so
+            // the last match is the latest entry. A read error fails the run:
+            // without the date no rule can be applied.
+            async function enteredAt(issue) {
+              const statusId = String(issue.fields.status?.id);
+              let latest = null;
+              for (let startAt = 0; ; ) {
+                const page = await get(`/rest/api/3/issue/${issue.key}/changelog`, { startAt, maxResults: 100 });
+                const values = page.values || [];
+                for (const history of values) {
+                  if ((history.items || []).some(i => i.fieldId === 'status' && String(i.to) === statusId)) {
+                    latest = history.created;
+                  }
+                }
+                startAt += values.length;
+                if (page.isLast !== false || values.length === 0) break;
+              }
+              return latest || issue.fields.created;
+            }
+
+            // ---- Pull requests on the development panel --------------------
+            // The panel names its GitHub integration by an instance type
+            // (today oAuth-com.github.integration.production; "GitHub" returns
+            // nothing), so the summary call says which types to ask for.
+            // A key is <project>-<digits>, with the project checked above, so it
+            // needs no regex escaping.
+            // The panel answers 200 with an `errors` list when an integration
+            // cannot be read, and a `configErrors` list when one is misconfigured;
+            // both are returned so an empty list is not taken for "no PRs".
+            // Panel reads share one time budget, so a hanging panel cannot run
+            // the job into its timeout and lose every ticket. The budget starts
+            // once every changelog has been read, so slow changelog reads do not
+            // use it up, but it never runs past 7 minutes after the script
+            // started, so with a last request's 30 s it still ends inside the
+            // job's 10-minute timeout.
+            let panelDeadline = Infinity;
+            const panelErrors = body => [...(body?.errors || []), ...(body?.configErrors || [])]
+              .map(e => (typeof e === 'string' ? e : e?.error || e?.message || JSON.stringify(e)));
+            async function pullRequests(issue) {
+              const keyRe = new RegExp(`(?<![A-Za-z0-9])${issue.key}(?![0-9])`, 'i');
+              const panelGet = (what, params) => {
+                if (Date.now() > panelDeadline) throw new Error('skipped: the development panel time budget ran out');
+                return get(`/rest/dev-status/latest/issue/${what}`, params, panelDeadline);
+              };
+              const summary = await panelGet('summary', { issueId: issue.id });
+              const errors = panelErrors(summary);
+              const types = Object.keys(summary.summary?.pullrequest?.byInstanceType ?? {});
+              const prs = [];
+              for (const applicationType of types) {
+                const detail = await panelGet('detail', { issueId: issue.id, applicationType, dataType: 'pullrequest' });
+                errors.push(...panelErrors(detail));
+                for (const d of detail.detail || []) {
+                  for (const pr of d.pullRequests || []) {
+                    const title = pr.name || '';
+                    const branch = pr.source?.branch || '';
+                    if (!keyRe.test(title) && !keyRe.test(branch)) continue;
+                    prs.push({ url: pr.url, title, branch, base: pr.destination?.branch || '', status: pr.status });
+                  }
+                }
+              }
+              return { prs, errors };
+            }
+
+            const tickets = [];
+            for (const issue of issues) {
+              const f = issue.fields;
+              tickets.push({
+                key: issue.key,
+                url: `${base}/browse/${issue.key}`,
+                summary: f.summary || '',
+                assignee: f.assignee ? { accountId: f.assignee.accountId, displayName: f.assignee.displayName } : null,
+                enteredAt: await enteredAt(issue),
+                pullRequests: [],
+                pullRequestsError: null,
+              });
+            }
+
+            panelDeadline = Math.min(Date.now() + 5 * 60 * 1000, started + 7 * 60 * 1000);
+            for (const [i, issue] of issues.entries()) {
+              const ticket = tickets[i];
+              try {
+                const { prs, errors } = await pullRequests(issue);
+                ticket.pullRequests = prs;
+                if (errors.length) {
+                  ticket.pullRequestsError = errors.join('; ');
+                  core.warning(`${issue.key}: the development panel reported errors: ${ticket.pullRequestsError}`);
+                }
+              } catch (e) {
+                ticket.pullRequestsError = e.message;
+                core.warning(`${issue.key}: could not read the development panel: ${e.message}`);
+              }
+              console.log(`${ticket.key}: in ${STATUS} since ${ticket.enteredAt}, ${ticket.pullRequests.length} linked PRs`);
+            }
+
+            // The runner drops a job output that contains a masked value, which
+            // would hand the caller an empty string. Ticket text could quote the
+            // liquibot account or the vault's AWS account ID (also in the role
+            // ARN secret), so redact those values, and the URL-encoded form the
+            // runner masks too, before setting it.
+            let output = JSON.stringify(tickets);
+            const secrets = [process.env.JIRA_TOKEN, process.env.JIRA_EMAIL, process.env.VAULT_AWS_ACCOUNT_ID]
+              .filter(Boolean)
+              .flatMap(s => [s, encodeURIComponent(s)]);
+            for (const secret of secrets) {
+              output = output.split(secret).join('[redacted]');
+            }
+            core.setOutput('tickets', output);
+            await core.summary
+              .addHeading(`${project} tickets in ${STATUS}`, 2)
+              .addRaw(tickets.length
+                ? tickets.map(t => `- ${t.key} since ${t.enteredAt}, ${t.pullRequests.length} linked PRs${t.pullRequestsError ? ' (panel error)' : ''}`).join('\n') + '\n'
+                : 'None.\n')
+              .write();

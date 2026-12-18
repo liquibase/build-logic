@@ -292,6 +292,14 @@ build-logic/scripts/vulnerability-scanning/extract-nested-deps.sh \
   --scope=python-only
 ```
 
+## Jira: Advance ticket to Ready for Test
+
+`jira-advance-to-ready-for-test.yml` ([TECHOPS-1875](https://datical.atlassian.net/browse/TECHOPS-1875)) is the forward half of `jira-bounce-to-development.yml`. A ticket of `project_keys` (default `NTT`) moves from Code Review to Ready for Test, assigned to its Tester, once every open PR naming it in `repositories` (required, a comma-separated list of the caller owner's repositories) is approved (`reviewDecision == APPROVED`, or at least one approval where the base branch requires no review; no changes requested), green (every check run and commit status on the head commit success, neutral or skipped, no workflow still running) and conflict-free. Otherwise one status comment on the ticket says why, edited in place. A ticket in Ready for Test that stops passing (a failing check, a lost approval, a conflict, a draft, or new commits: a PR head liquibot has not named in its move, status or regression comment) gets one comment per state and is never moved back; when a person moved it, its status comment is rewritten to say it is in Ready for Test. `dry_run` (default `true`) comments and never transitions or assigns.
+
+- Events: `workflow_run`, `schedule`, `workflow_dispatch` (optional `ticket`, from the caller's default branch only). PR events reach it through a permission-less trigger workflow in the caller whose completion fires `workflow_run`, so the job never runs with a pull-request OIDC subject. No checkout.
+- Vault: `docs-agent-jira` (liquibot) and `github-app-liquibase`, through the caller roles; the installation token covers `repositories` with read access to pull requests, checks and statuses.
+- Callers: liquibase-platform (with the hourly sweep of Code Review and Ready for Test tickets) and liquibase-pro. `project_keys` takes Jira project keys only (a letter, then letters, digits or `_`). Tests: `node --test scripts/jira-ready-for-test/tests/*.test.mjs`.
+
 ## Release Notes Aggregation
 
 The `release-notes-aggregate.yml` workflow walks every Done Jira ticket in a Fix Version, extracts the `## Release note` H2 block from each ticket's description, and renders a paste-ready markdown release notes block plus a seven-bucket completeness report. Logic lives in `scripts/release-notes/` (Python CLI, stdlib only, 70 pytest tests). Per [TECHOPS-498](https://datical.atlassian.net/browse/TECHOPS-498).

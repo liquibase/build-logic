@@ -214,6 +214,7 @@ jobs:
 | `upload_sarif` | boolean | no | `false` | Upload to GitHub Security tab |
 | `sarif_category` | string | no | `vulnerability-scan` | SARIF category |
 | `generate_sbom` | boolean | no | `true` | Generate SBOM (docker only) |
+| `vex_paths` | string | no | `pkg` | With `vex_enabled`: the liquibase/vex-repo folders whose documents are applied, separated by spaces or new lines, each `pkg` or under it. A product whose statements must not mix with Secure's sets its own folder (the Enterprise DMC scans use `pkg/oci/liquibase-enterprise-dmc`); it cannot be combined with `run_osv` or `dispatch_new_cves`, which read Secure's assessments directly. |
 | `build_logic_ref` | string | no | `master` | build-logic branch/tag |
 
 ### Outputs
@@ -234,6 +235,7 @@ vulnerability-scan workflow:
 | Mechanism | Where it lives | Who uses it | Why |
 |-----------|----------------|-------------|-----|
 | **VEX** (`vex/assessments.yaml`) | `liquibase/liquibase-pro` | `liquibase-secure` scans (`vex_enabled: true`) | Cross-scanner (Trivy + Grype + OSV), per-package, structured justifications. Single source of truth for the secure product. |
+| **VEX, one product's folder** (`vex_paths`) | `liquibase/vex-repo`, generated from `Datical/datical-service` `vex/assessments.yaml` | Liquibase Enterprise DMC scans (`vex_enabled: true`, `vex_paths: pkg/oci/liquibase-enterprise-dmc`) | Applies only the DMC image's statements, scoped to the image, so Secure's package-wide assessments never hide a DMC finding (TECHOPS-1445). Trivy and Grype only. |
 | **`.trivyignore`** | Calling repo (default path `docker/.trivyignore`) | Community / OSS Docker scans (TECHOPS-432) | Community workflows cannot reach `liquibase-pro/vex/assessments.yaml` (TECHOPS-408 forbids `dispatch_new_cves`). `.trivyignore` is the documented carve-out for these scans only. |
 
 The reusable workflow fetches the caller's `.trivyignore` via `gh api

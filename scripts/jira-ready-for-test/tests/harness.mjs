@@ -69,6 +69,8 @@ export function makeGitHub(repos, { commitPulls = {} } = {}) {
       repos: {
         listPullRequestsAssociatedWithCommit: async p => { calls.push(['commit.pulls', p.commit_sha]); return { data: commitPulls[p.commit_sha] || [] }; },
         getCombinedStatusForRef: async p => { calls.push(['status', p.repo, p.ref]); return { data: { statuses: bySha(p.repo, p.ref).statuses || [] } }; },
+        // repos[name].rules: the base branch's ruleset rules (none by default); rulesError: the read fails.
+        getBranchRules: async p => { calls.push(['rules', p.repo, p.branch]); const r = repo(p.repo); if (r.rulesError) throw Object.assign(new Error('Forbidden'), { status: r.rulesError }); return { data: r.rules || [] }; },
       },
       checks: {
         listForRef: async p => { calls.push(['check-runs', p.repo, p.ref]); return { data: bySha(p.repo, p.ref).runs || [] }; },
@@ -84,6 +86,7 @@ export function makeGitHub(repos, { commitPulls = {} } = {}) {
       if (Array.isArray(mergeable)) mergeable = d.mergeable.length > 1 ? d.mergeable.shift() : d.mergeable[0];
       return { repository: { pullRequest: {
         isDraft: !!d.isDraft, mergeable, reviewDecision: d.reviewDecision ?? null, headRefOid: pr.head.sha,
+        baseRefName: d.baseRefName ?? 'main',
         latestOpinionatedReviews: { nodes: (d.reviews || []).map(r => ({ state: r.state, author: { login: r.login } })) },
       } } };
     },

@@ -78,9 +78,9 @@ const blockers = {
   'a failing commit status': [{ statuses: [{ context: 'Secret Scan', state: 'error' }] }, /failing checks: Secret Scan/],
   'a workflow still running with no check run for its next job yet': [{ suites: [{ app: { slug: 'github-actions' }, status: 'in_progress', conclusion: null, latest_check_runs_count: 1 }] }, /checks still running/],
   'a workflow that failed to start (no check runs)': [{ suites: [{ app: { slug: 'github-actions' }, status: 'completed', conclusion: 'startup_failure', latest_check_runs_count: 0 }] }, /workflow run\(s\) that started no job/],
-  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /no check runs on this commit yet/],
-  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /no check runs on this commit yet/],
-  'a head with only an outside status and no check run yet': [{ runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }, /no check runs on this commit yet/],
+  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /CI has not reported on this commit yet/],
+  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /CI has not reported on this commit yet/],
+  'a head with only an outside status and no check run yet': [{ runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }, /CI has not reported on this commit yet/],
   'a missing approval': [{ reviewDecision: 'REVIEW_REQUIRED', reviews: [] }, /missing approval/],
   'no review decision at all': [{ reviewDecision: null, reviews: [] }, /missing approval/],
   'outstanding changes requested': [{ reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', login: 'carol' }] }, /changes requested by carol/],
@@ -174,6 +174,47 @@ test("skips a workflow_run payload entry that belongs to another repository's PR
     { number: 12, base: { repo: { name: 'liquibase-other' } } }, { number: 7, base: { repo: { name: 'liquibase-platform' } } }] } };
   await run('find', { github, context: ctx('workflow_run', payload) });
   assert.deepEqual(asked, [7]);
+});
+
+// The base branch's required checks (rulesets), as liquibase-pro's main has them.
+const required = (...contexts) => [{ type: 'pull_request', parameters: {} }, { type: 'required_status_checks', parameters: { required_status_checks: contexts.map(context => ({ context })) } }];
+const withRules = (rules, over) => {
+  const repos = reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'a1', over)], 'liquibase-pro': [] });
+  repos['liquibase-platform'].rules = rules;
+  return repos;
+};
+const runWith = async repos => {
+  const issues = { 'NTT-1': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] } };
+  const jira = makeJira(issues);
+  const core = await run('advance', { github: makeGitHub(repos), fetch: jira.fetch, context: ctx(), env: { KEYS: '["NTT-1"]', SWEEP: 'false', DRY_RUN: 'false' } });
+  return { core, issues };
+};
+
+test('every required check reported and passing, as a check run or a commit status, is green', async () => {
+  const { issues } = await runWith(withRules(required('Run unit tests', 'mergefreeze'), {
+    runs: [{ name: 'Run unit tests', status: 'completed', conclusion: 'success' }], statuses: [{ context: 'mergefreeze', state: 'success' }] }));
+  assert.equal(issues['NTT-1'].status, 'Ready for Test');
+});
+
+test('the Jira events check run alone does not stand in for a required check that has not reported', async () => {
+  const { core, issues } = await runWith(withRules(required('Run unit tests', 'mergefreeze'), {
+    runs: [{ name: 'queue', status: 'completed', conclusion: 'success' }], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }));
+  assert.equal(core.failed, null);
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+  assert.match(adfText(issues['NTT-1'].comments[0].body), /CI has not reported on this commit yet/);
+});
+
+test('a branch with no required checks still needs one check run', async () => {
+  const { issues } = await runWith(withRules([{ type: 'pull_request', parameters: {} }], { runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }));
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+});
+
+test('a refused read of the branch rules fails the ticket, it does not count as no rules', async () => {
+  const repos = withRules([], {});
+  repos['liquibase-platform'].rulesError = 403;
+  const { core, issues } = await runWith(repos);
+  assert.notEqual(core.failed, null);
+  assert.equal(issues['NTT-1'].status, 'Code Review');
 });
 
 test('check runs alone, with no commit status, are enough to be green', async () => {

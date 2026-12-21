@@ -220,7 +220,7 @@ jobs:
             const STATUS = 'Ready for Test check';
             const REGRESSION = 'Ready for Test regression';
             const MOVED = 'All linked PRs approved and green';
-            const NO_CHECKS = 'no checks have run on this commit yet';
+            const NO_CHECKS = 'no check runs on this commit yet';
             const WOULD = `would move to ${target} now`;
             const PASSED = 'every linked PR passed when liquibot last checked';
 
@@ -297,9 +297,10 @@ jobs:
               if (failing.length) reasons.push(`failing checks: ${names(failing)}`);
               if (dead.length) reasons.push(`${dead.length} workflow run(s) that started no job (${names(dead.map(s => s.conclusion))})`);
               // No names: the status comment then changes a few times per push (no checks yet, running, final), not on every check that finishes.
-              // Green means checks ran and passed: a head with no check run and no status at all (CI not
-              // started yet, or never triggered) is not green. Transient, like a running check.
-              if (!runs.length && !combined.statuses.length) reasons.push(NO_CHECKS);
+              // Green means CI ran and passed: a head with no check run (CI not started yet, or never
+              // triggered) is not green, even when an outside status such as mergefreeze already posted.
+              // Transient, like a running check.
+              if (!runs.length) reasons.push(NO_CHECKS);
               else if (pending.length || running.length) {
                 reasons.push('checks still running');
                 console.log(`${repo}#${number}: running: ${names(pending) || `${running.length} workflow run(s)`}`);

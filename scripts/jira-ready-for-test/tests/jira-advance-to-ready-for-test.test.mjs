@@ -78,8 +78,9 @@ const blockers = {
   'a failing commit status': [{ statuses: [{ context: 'Secret Scan', state: 'error' }] }, /failing checks: Secret Scan/],
   'a workflow still running with no check run for its next job yet': [{ suites: [{ app: { slug: 'github-actions' }, status: 'in_progress', conclusion: null, latest_check_runs_count: 1 }] }, /checks still running/],
   'a workflow that failed to start (no check runs)': [{ suites: [{ app: { slug: 'github-actions' }, status: 'completed', conclusion: 'startup_failure', latest_check_runs_count: 0 }] }, /workflow run\(s\) that started no job/],
-  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /no checks have run on this commit yet/],
-  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /no checks have run on this commit yet/],
+  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /no check runs on this commit yet/],
+  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /no check runs on this commit yet/],
+  'a head with only an outside status and no check run yet': [{ runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }, /no check runs on this commit yet/],
   'a missing approval': [{ reviewDecision: 'REVIEW_REQUIRED', reviews: [] }, /missing approval/],
   'no review decision at all': [{ reviewDecision: null, reviews: [] }, /missing approval/],
   'outstanding changes requested': [{ reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', login: 'carol' }] }, /changes requested by carol/],
@@ -173,6 +174,11 @@ test("skips a workflow_run payload entry that belongs to another repository's PR
     { number: 12, base: { repo: { name: 'liquibase-other' } } }, { number: 7, base: { repo: { name: 'liquibase-platform' } } }] } };
   await run('find', { github, context: ctx('workflow_run', payload) });
   assert.deepEqual(asked, [7]);
+});
+
+test('check runs alone, with no commit status, are enough to be green', async () => {
+  const { jira } = await advance({ platform: [readyPr(1, 'NTT-1', 'a1', { statuses: [] })] });
+  assert.equal(jira.issues['NTT-1'].status, 'Ready for Test');
 });
 
 test('a failed check run that a newer run of the same check superseded does not block', async () => {

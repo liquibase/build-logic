@@ -220,6 +220,7 @@ jobs:
             const STATUS = 'Ready for Test check';
             const REGRESSION = 'Ready for Test regression';
             const MOVED = 'All linked PRs approved and green';
+            const NO_CHECKS = 'CI has not reported on this commit yet';
             const WOULD = `would move to ${target} now`;
             const PASSED = 'every linked PR passed when liquibot last checked';
 
@@ -243,7 +244,18 @@ jobs:
             const OK = new Set(['success', 'neutral', 'skipped']);
             const names = a => { const u = [...new Set(a)]; return u.length > 8 ? `${u.slice(0, 8).join(', ')} and ${u.length - 8} more` : u.join(', '); };
             const PR_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){
-              isDraft mergeable reviewDecision headRefOid latestOpinionatedReviews(first:100){nodes{state author{login}}}}}}`;
+              isDraft mergeable reviewDecision headRefOid baseRefName latestOpinionatedReviews(first:100){nodes{state author{login}}}}}}`;
+            // The checks the base branch's rulesets require: what GitHub itself needs before a merge.
+            // Read with the token's metadata access, once per repository and branch; a failed read fails
+            // the ticket rather than counting as no rule. Classic branch protection is not read.
+            const rules = new Map();
+            const requiredChecks = (repo, branch) => {
+              const k = `${repo}:${branch}`;
+              if (!rules.has(k)) rules.set(k, github.paginate(github.rest.repos.getBranchRules, { owner, repo, branch, per_page: 100 })
+                .then(list => [...new Set(list.filter(r => r.type === 'required_status_checks')
+                  .flatMap(r => r.parameters?.required_status_checks ?? []).map(c => c.context))]));
+              return rules.get(k);
+            };
             async function evaluate({ repo, number, url }) {
               let pr;
               for (let attempt = 1; attempt <= 3; attempt++) {
@@ -262,10 +274,11 @@ jobs:
               // reviewDecision is null when the base branch requires no review: one approval then counts.
               else if (pr.reviewDecision === null ? !by('APPROVED').length : pr.reviewDecision !== 'APPROVED') reasons.push('missing approval');
               const params = { owner, repo, ref: sha, per_page: 100 };
-              const [runs, { data: combined }, allSuites] = await Promise.all([
+              const [runs, { data: combined }, allSuites, required] = await Promise.all([
                 github.paginate(github.rest.checks.listForRef, params),
                 github.rest.repos.getCombinedStatusForRef(params),
                 github.paginate(github.rest.checks.listSuitesForRef, params),
+                requiredChecks(repo, pr.baseRefName),
               ]);
               const failing = [];
               const pending = [];
@@ -295,8 +308,16 @@ jobs:
               const dead = suites.filter(s => s.status === 'completed' && !s.latest_check_runs_count && !OK.has(s.conclusion) && !['cancelled', 'stale'].includes(s.conclusion));
               if (failing.length) reasons.push(`failing checks: ${names(failing)}`);
               if (dead.length) reasons.push(`${dead.length} workflow run(s) that started no job (${names(dead.map(s => s.conclusion))})`);
-              // No names: the status comment then changes once per push, not on every check that finishes.
-              if (pending.length || running.length) {
+              // Green means CI reported and passed: every check the base branch requires is on the head (a
+              // check run or a status of that name), so neither a status that posts on every head
+              // (mergefreeze) nor the callers' own Jira events check run stands in for CI. A base with no
+              // required check (a stacked PR's) needs only one check run, of any kind, the events one included.
+              // NO_CHECKS is transient, like a running check.
+              // No names in these reasons: the status comment then changes a few times per push
+              // (not reported, running, final), not on every check that finishes.
+              const reported = new Set([...newest.values()].map(r => r.name).concat(combined.statuses.map(s => s.context)));
+              if (required.length ? required.some(c => !reported.has(c)) : !runs.length) reasons.push(NO_CHECKS);
+              else if (pending.length || running.length) {
                 reasons.push('checks still running');
                 console.log(`${repo}#${number}: running: ${names(pending) || `${running.length} workflow run(s)`}`);
               }
@@ -345,7 +366,7 @@ jobs:
                 // move", or a status comment rewritten from one. Against it, a check that fails, a lost
                 // approval, a conflict, a draft, or a PR head it never named (QA would test other code) is
                 // said once; checks that only run say nothing. In dry run it goes to the summary only.
-                const TRANSIENT = new Set(['checks still running', 'mergeability not computed yet']);
+                const TRANSIENT = new Set(['checks still running', 'mergeability not computed yet', NO_CHECKS]);
                 // Only from this stay in Ready for Test: when the status comment says the ticket did not pass
                 // (it waited in Code Review, or a person moved it failing), older passing comments are from
                 // an earlier stay and do not count.
@@ -358,7 +379,7 @@ jobs:
                 const fresh = passed.length ? results.filter(r => !named(passed, r)) : [];
                 const pushed = fresh.filter(r => !named(mine.filter(c => c.text.includes(REGRESSION)), r));
                 const broken = passed.length ? results.filter(r => r.reasons.some(x => !TRANSIENT.has(x))) : [];
-                let outcome = `in ${status}: ${ready ? 'still passes' : passed.length ? 'checks still running, nothing to report' : 'never seen passing by liquibot, nothing to report'}`;
+                let outcome = `in ${status}: ${ready ? 'still passes' : passed.length ? 'waiting on checks or mergeability, nothing to report' : 'never seen passing by liquibot, nothing to report'}`;
                 if (broken.length || pushed.length) {
                   // Only lasting reasons, so checks that finish do not make it a new state to report.
                   const lasting = r => r.reasons.filter(x => !TRANSIENT.has(x));

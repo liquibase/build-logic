@@ -78,6 +78,9 @@ const blockers = {
   'a failing commit status': [{ statuses: [{ context: 'Secret Scan', state: 'error' }] }, /failing checks: Secret Scan/],
   'a workflow still running with no check run for its next job yet': [{ suites: [{ app: { slug: 'github-actions' }, status: 'in_progress', conclusion: null, latest_check_runs_count: 1 }] }, /checks still running/],
   'a workflow that failed to start (no check runs)': [{ suites: [{ app: { slug: 'github-actions' }, status: 'completed', conclusion: 'startup_failure', latest_check_runs_count: 0 }] }, /workflow run\(s\) that started no job/],
+  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /CI has not reported on this commit yet/],
+  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /CI has not reported on this commit yet/],
+  'a head with only an outside status and no check run yet': [{ runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }, /CI has not reported on this commit yet/],
   'a missing approval': [{ reviewDecision: 'REVIEW_REQUIRED', reviews: [] }, /missing approval/],
   'no review decision at all': [{ reviewDecision: null, reviews: [] }, /missing approval/],
   'outstanding changes requested': [{ reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', login: 'carol' }] }, /changes requested by carol/],
@@ -171,6 +174,70 @@ test("skips a workflow_run payload entry that belongs to another repository's PR
     { number: 12, base: { repo: { name: 'liquibase-other' } } }, { number: 7, base: { repo: { name: 'liquibase-platform' } } }] } };
   await run('find', { github, context: ctx('workflow_run', payload) });
   assert.deepEqual(asked, [7]);
+});
+
+// The base branch's required checks (rulesets), as liquibase-pro's main has them.
+const required = (...contexts) => [{ type: 'pull_request', parameters: {} }, { type: 'required_status_checks', parameters: { required_status_checks: contexts.map(context => ({ context })) } }];
+const withRules = (rules, over) => {
+  const repos = reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'a1', over)], 'liquibase-pro': [] });
+  repos['liquibase-platform'].rules = rules;
+  return repos;
+};
+const runWith = async repos => {
+  const issues = { 'NTT-1': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] } };
+  const jira = makeJira(issues);
+  const core = await run('advance', { github: makeGitHub(repos), fetch: jira.fetch, context: ctx(), env: { KEYS: '["NTT-1"]', SWEEP: 'false', DRY_RUN: 'false' } });
+  return { core, issues };
+};
+
+test('every required check reported and passing, as a check run or a commit status, is green', async () => {
+  const { issues } = await runWith(withRules(required('Run unit tests', 'mergefreeze'), {
+    runs: [{ name: 'Run unit tests', status: 'completed', conclusion: 'success' }], statuses: [{ context: 'mergefreeze', state: 'success' }] }));
+  assert.equal(issues['NTT-1'].status, 'Ready for Test');
+});
+
+test('the Jira events check run alone does not stand in for a required check that has not reported', async () => {
+  const { core, issues } = await runWith(withRules(required('Run unit tests', 'mergefreeze'), {
+    runs: [{ name: 'queue', status: 'completed', conclusion: 'success' }], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }));
+  assert.equal(core.failed, null);
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+  assert.match(adfText(issues['NTT-1'].comments[0].body), /CI has not reported on this commit yet/);
+});
+
+test('a branch with no required checks still needs one check run', async () => {
+  const { issues } = await runWith(withRules([{ type: 'pull_request', parameters: {} }], { runs: [], statuses: [{ context: 'mergefreeze', state: 'success' }], suites: [] }));
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+});
+
+test('the rules of the PR\'s own base branch decide, not main\'s', async () => {
+  const rules = { main: required('Run unit tests'), 'feat/stack': [] };
+  const into = base => withRules(rules, { baseRefName: base, runs: [{ name: 'build', status: 'completed', conclusion: 'success' }], statuses: [], suites: [] });
+  assert.equal((await runWith(into('feat/stack'))).issues['NTT-1'].status, 'Ready for Test');
+  assert.equal((await runWith(into('main'))).issues['NTT-1'].status, 'Code Review');
+});
+
+test('two PRs of one repository into different bases each get their own base\'s rules in one run', async () => {
+  const green = { runs: [{ name: 'build', status: 'completed', conclusion: 'success' }], statuses: [], suites: [] };
+  const repos = reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'a1', { ...green, baseRefName: 'main' }), readyPr(2, 'NTT-2', 'b2', { ...green, baseRefName: 'feat/stack' })], 'liquibase-pro': [] });
+  repos['liquibase-platform'].rules = { main: required('Run unit tests'), 'feat/stack': [] };
+  const issues = { 'NTT-1': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] }, 'NTT-2': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] } };
+  const jira = makeJira(issues);
+  await run('advance', { github: makeGitHub(repos), fetch: jira.fetch, context: ctx(), env: { KEYS: '["NTT-1","NTT-2"]', SWEEP: 'false', DRY_RUN: 'false' } });
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+  assert.equal(issues['NTT-2'].status, 'Ready for Test');
+});
+
+test('a refused read of the branch rules fails the ticket, it does not count as no rules', async () => {
+  const repos = withRules([], {});
+  repos['liquibase-platform'].rulesError = 403;
+  const { core, issues } = await runWith(repos);
+  assert.notEqual(core.failed, null);
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+});
+
+test('check runs alone, with no commit status, are enough to be green', async () => {
+  const { jira } = await advance({ platform: [readyPr(1, 'NTT-1', 'a1', { statuses: [] })] });
+  assert.equal(jira.issues['NTT-1'].status, 'Ready for Test');
 });
 
 test('a failed check run that a newer run of the same check superseded does not block', async () => {
@@ -351,6 +418,18 @@ test('new commits on a Ready for Test ticket get one comment, even when green, a
   await run('advance', { github: at('b2b2b2b2', { runs: [{ name: 'Web CI', status: 'completed', conclusion: 'failure' }] }), fetch: jira.fetch, context: ctx(), env });
   assert.equal(issues['NTT-1'].comments.length, 3, 'a failure on them is a new state');
   assert.match(adfText(issues['NTT-1'].comments[2].body), /no longer passes[\s\S]*failing checks: Web CI/);
+  assert.equal(issues['NTT-1'].status, 'Ready for Test');
+});
+
+test('a push to a Ready for Test ticket before any CI starts is reported as new commits, not as failing', async () => {
+  const moved = said('5', '✅ All linked PRs approved and green: liquibase-platform#1 (a1a1a1a, approved by reviewer1). Moved to Ready for Test (was Code Review), assigned to Name of qa.');
+  const issues = { 'NTT-1': { status: 'Ready for Test', assignee: 'qa', tester: 'qa', comments: [moved] } };
+  const jira = makeJira(issues);
+  const env = { KEYS: '["NTT-1"]', SWEEP: 'false', DRY_RUN: 'false' };
+  const github = makeGitHub(reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'b2b2b2b2', { runs: [], statuses: [], suites: [] })], 'liquibase-pro': [] }));
+  await run('advance', { github, fetch: jira.fetch, context: ctx(), env });
+  assert.equal(issues['NTT-1'].comments.length, 2);
+  assert.match(adfText(issues['NTT-1'].comments[1].body), /has new commits since it moved to Ready for Test[\s\S]*\(b2b2b2b\): nothing failing \(new commits\)/);
   assert.equal(issues['NTT-1'].status, 'Ready for Test');
 });
 

@@ -308,9 +308,10 @@ jobs:
               const dead = suites.filter(s => s.status === 'completed' && !s.latest_check_runs_count && !OK.has(s.conclusion) && !['cancelled', 'stale'].includes(s.conclusion));
               if (failing.length) reasons.push(`failing checks: ${names(failing)}`);
               if (dead.length) reasons.push(`${dead.length} workflow run(s) that started no job (${names(dead.map(s => s.conclusion))})`);
-              // Green means CI reported and passed: every required check is on the head (a check run or a
-              // status of that name), or, with none required, at least one check run is. Neither a status
-              // that posts on every head (mergefreeze) nor the callers' own Jira events check run is CI.
+              // Green means CI reported and passed: every check the base branch requires is on the head (a
+              // check run or a status of that name), so neither a status that posts on every head
+              // (mergefreeze) nor the callers' own Jira events check run stands in for CI. A base with no
+              // required check (a stacked PR's) needs only one check run, of any kind, the events one included.
               // NO_CHECKS is transient, like a running check.
               // No names in these reasons: the status comment then changes a few times per push
               // (not reported, running, final), not on every check that finishes.

@@ -69,8 +69,9 @@ export function makeGitHub(repos, { commitPulls = {} } = {}) {
       repos: {
         listPullRequestsAssociatedWithCommit: async p => { calls.push(['commit.pulls', p.commit_sha]); return { data: commitPulls[p.commit_sha] || [] }; },
         getCombinedStatusForRef: async p => { calls.push(['status', p.repo, p.ref]); return { data: { statuses: bySha(p.repo, p.ref).statuses || [] } }; },
-        // repos[name].rules: the base branch's ruleset rules (none by default); rulesError: the read fails.
-        getBranchRules: async p => { calls.push(['rules', p.repo, p.branch]); const r = repo(p.repo); if (r.rulesError) throw Object.assign(new Error('Forbidden'), { status: r.rulesError }); return { data: r.rules || [] }; },
+        // repos[name].rules: ruleset rules, one list for every branch or { branch: list } (none by default);
+        // rulesError: the read fails.
+        getBranchRules: async p => { calls.push(['rules', p.repo, p.branch]); const r = repo(p.repo); if (r.rulesError) throw Object.assign(new Error('Forbidden'), { status: r.rulesError }); return { data: (Array.isArray(r.rules) ? r.rules : r.rules?.[p.branch]) || [] }; },
       },
       checks: {
         listForRef: async p => { calls.push(['check-runs', p.repo, p.ref]); return { data: bySha(p.repo, p.ref).runs || [] }; },

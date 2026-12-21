@@ -209,6 +209,24 @@ test('a branch with no required checks still needs one check run', async () => {
   assert.equal(issues['NTT-1'].status, 'Code Review');
 });
 
+test('the rules of the PR\'s own base branch decide, not main\'s', async () => {
+  const rules = { main: required('Run unit tests'), 'feat/stack': [] };
+  const into = base => withRules(rules, { baseRefName: base, runs: [{ name: 'build', status: 'completed', conclusion: 'success' }], statuses: [], suites: [] });
+  assert.equal((await runWith(into('feat/stack'))).issues['NTT-1'].status, 'Ready for Test');
+  assert.equal((await runWith(into('main'))).issues['NTT-1'].status, 'Code Review');
+});
+
+test('two PRs of one repository into different bases each get their own base\'s rules in one run', async () => {
+  const green = { runs: [{ name: 'build', status: 'completed', conclusion: 'success' }], statuses: [], suites: [] };
+  const repos = reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'a1', { ...green, baseRefName: 'main' }), readyPr(2, 'NTT-2', 'b2', { ...green, baseRefName: 'feat/stack' })], 'liquibase-pro': [] });
+  repos['liquibase-platform'].rules = { main: required('Run unit tests'), 'feat/stack': [] };
+  const issues = { 'NTT-1': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] }, 'NTT-2': { status: 'Code Review', assignee: 'dev', tester: 'qa', comments: [] } };
+  const jira = makeJira(issues);
+  await run('advance', { github: makeGitHub(repos), fetch: jira.fetch, context: ctx(), env: { KEYS: '["NTT-1","NTT-2"]', SWEEP: 'false', DRY_RUN: 'false' } });
+  assert.equal(issues['NTT-1'].status, 'Code Review');
+  assert.equal(issues['NTT-2'].status, 'Ready for Test');
+});
+
 test('a refused read of the branch rules fails the ticket, it does not count as no rules', async () => {
   const repos = withRules([], {});
   repos['liquibase-platform'].rulesError = 403;

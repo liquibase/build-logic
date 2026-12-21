@@ -118,7 +118,7 @@ jobs:
       - name: Get the docs-agent-jira secret from vault
         id: jira-vault
         if: steps.find.outputs.has_work == 'true'
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@3ffcba52b355eee916cc8d51e2aafe120c0ee404 # main
         with:
           group: docs-agent-jira
           caller-role-arn: ${{ secrets.VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN }}
@@ -128,7 +128,7 @@ jobs:
       - name: Get the github-app-liquibase secret from vault
         id: app-vault
         if: steps.find.outputs.has_work == 'true'
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@3ffcba52b355eee916cc8d51e2aafe120c0ee404 # main
         with:
           group: github-app-liquibase
           caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
@@ -139,7 +139,7 @@ jobs:
       - name: Get a read-only token for the listed repositories
         id: token
         if: steps.find.outputs.has_work == 'true'
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ env.LIQUIBASE_GITHUB_APP_ID }}
           private-key: ${{ env.LIQUIBASE_GITHUB_APP_PRIVATE_KEY }}

@@ -78,6 +78,8 @@ const blockers = {
   'a failing commit status': [{ statuses: [{ context: 'Secret Scan', state: 'error' }] }, /failing checks: Secret Scan/],
   'a workflow still running with no check run for its next job yet': [{ suites: [{ app: { slug: 'github-actions' }, status: 'in_progress', conclusion: null, latest_check_runs_count: 1 }] }, /checks still running/],
   'a workflow that failed to start (no check runs)': [{ suites: [{ app: { slug: 'github-actions' }, status: 'completed', conclusion: 'startup_failure', latest_check_runs_count: 0 }] }, /workflow run\(s\) that started no job/],
+  'a head commit no CI ran on (no check run, no status)': [{ runs: [], statuses: [], suites: [] }, /no checks have run on this commit yet/],
+  'a head commit whose workflows are only queued': [{ runs: [], statuses: [], suites: [{ app: { slug: 'github-actions' }, status: 'queued', conclusion: null, latest_check_runs_count: 0 }] }, /no checks have run on this commit yet/],
   'a missing approval': [{ reviewDecision: 'REVIEW_REQUIRED', reviews: [] }, /missing approval/],
   'no review decision at all': [{ reviewDecision: null, reviews: [] }, /missing approval/],
   'outstanding changes requested': [{ reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', login: 'carol' }] }, /changes requested by carol/],
@@ -351,6 +353,18 @@ test('new commits on a Ready for Test ticket get one comment, even when green, a
   await run('advance', { github: at('b2b2b2b2', { runs: [{ name: 'Web CI', status: 'completed', conclusion: 'failure' }] }), fetch: jira.fetch, context: ctx(), env });
   assert.equal(issues['NTT-1'].comments.length, 3, 'a failure on them is a new state');
   assert.match(adfText(issues['NTT-1'].comments[2].body), /no longer passes[\s\S]*failing checks: Web CI/);
+  assert.equal(issues['NTT-1'].status, 'Ready for Test');
+});
+
+test('a push to a Ready for Test ticket before any CI starts is reported as new commits, not as failing', async () => {
+  const moved = said('5', '✅ All linked PRs approved and green: liquibase-platform#1 (a1a1a1a, approved by reviewer1). Moved to Ready for Test (was Code Review), assigned to Name of qa.');
+  const issues = { 'NTT-1': { status: 'Ready for Test', assignee: 'qa', tester: 'qa', comments: [moved] } };
+  const jira = makeJira(issues);
+  const env = { KEYS: '["NTT-1"]', SWEEP: 'false', DRY_RUN: 'false' };
+  const github = makeGitHub(reposWith({ 'liquibase-platform': [readyPr(1, 'NTT-1', 'b2b2b2b2', { runs: [], statuses: [], suites: [] })], 'liquibase-pro': [] }));
+  await run('advance', { github, fetch: jira.fetch, context: ctx(), env });
+  assert.equal(issues['NTT-1'].comments.length, 2);
+  assert.match(adfText(issues['NTT-1'].comments[1].body), /has new commits since it moved to Ready for Test[\s\S]*\(b2b2b2b\): nothing failing \(new commits\)/);
   assert.equal(issues['NTT-1'].status, 'Ready for Test');
 });
 

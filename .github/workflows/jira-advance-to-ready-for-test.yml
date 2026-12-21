@@ -220,6 +220,7 @@ jobs:
             const STATUS = 'Ready for Test check';
             const REGRESSION = 'Ready for Test regression';
             const MOVED = 'All linked PRs approved and green';
+            const NO_CHECKS = 'no checks have run on this commit yet';
             const WOULD = `would move to ${target} now`;
             const PASSED = 'every linked PR passed when liquibot last checked';
 
@@ -295,8 +296,11 @@ jobs:
               const dead = suites.filter(s => s.status === 'completed' && !s.latest_check_runs_count && !OK.has(s.conclusion) && !['cancelled', 'stale'].includes(s.conclusion));
               if (failing.length) reasons.push(`failing checks: ${names(failing)}`);
               if (dead.length) reasons.push(`${dead.length} workflow run(s) that started no job (${names(dead.map(s => s.conclusion))})`);
-              // No names: the status comment then changes once per push, not on every check that finishes.
-              if (pending.length || running.length) {
+              // No names: the status comment then changes a few times per push (no checks yet, running, final), not on every check that finishes.
+              // Green means checks ran and passed: a head with no check run and no status at all (CI not
+              // started yet, or never triggered) is not green. Transient, like a running check.
+              if (!runs.length && !combined.statuses.length) reasons.push(NO_CHECKS);
+              else if (pending.length || running.length) {
                 reasons.push('checks still running');
                 console.log(`${repo}#${number}: running: ${names(pending) || `${running.length} workflow run(s)`}`);
               }
@@ -345,7 +349,7 @@ jobs:
                 // move", or a status comment rewritten from one. Against it, a check that fails, a lost
                 // approval, a conflict, a draft, or a PR head it never named (QA would test other code) is
                 // said once; checks that only run say nothing. In dry run it goes to the summary only.
-                const TRANSIENT = new Set(['checks still running', 'mergeability not computed yet']);
+                const TRANSIENT = new Set(['checks still running', 'mergeability not computed yet', NO_CHECKS]);
                 // Only from this stay in Ready for Test: when the status comment says the ticket did not pass
                 // (it waited in Code Review, or a person moved it failing), older passing comments are from
                 // an earlier stay and do not count.

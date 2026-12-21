@@ -141,101 +141,59 @@ jobs:
       HOMEBREW_PR_NUMBER: ${{ steps.capture-pr.outputs.HOMEBREW_PR_NUMBER }}
       HOMEBREW_PR_URL: ${{ steps.capture-pr.outputs.HOMEBREW_PR_URL }}
     steps:
-      - name: Configure AWS credentials for the aws-prod-github-oidc-role-arn-build-logic secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-aws-prod-github-oidc-role-arn-build-logic
-          aws-region: us-east-1
-
       - name: Get the aws-prod-github-oidc-role-arn-build-logic secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/aws-prod-github-oidc-role-arn-build-logic
-          parse-json-secrets: true
+          group: aws-prod-github-oidc-role-arn-build-logic
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_AWS_PROD_GITHUB_OIDC_ROLE_ARN_BUILD_LOGIC_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
-      - name: Configure AWS credentials for the cloudflare-api secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      # TECHOPS-1114: the zone-scoped Cache Purge token only, in a group of its own so this job can't reach the admin CLOUDFLARE_API_TOKEN.
+      - name: Get the cloudflare-cache-purge secret from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-cloudflare-api-2
-          aws-region: us-east-1
-
-      - name: Load only CLOUDFLARE_CACHE_PURGE_TOKEN from the cloudflare-api secret
-        # TECHOPS-1114: the zone-scoped Cache Purge token only; the admin CLOUDFLARE_API_TOKEN in the same group has no business in release CI.
-        run: |
-          set -euo pipefail
-          JSON=$(aws secretsmanager get-secret-value --secret-id /vault/grouped/cloudflare-api --region us-east-1 --query SecretString --output text)
-          for k in CLOUDFLARE_CACHE_PURGE_TOKEN; do
-            v=$(printf '%s' "$JSON" | jq -r --arg k "$k" '.[$k] // ""')
-            if [ -z "$v" ] || [ "$v" = "null" ]; then echo "::error::$k missing from /vault/grouped/cloudflare-api"; exit 1; fi
-            echo "::add-mask::$v"
-            echo "$k=$v" >> "$GITHUB_ENV"
-          done
-
-      - name: Configure AWS credentials for the cloudflare-r2 secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-cloudflare-r2-2
-          aws-region: us-east-1
+          group: cloudflare-cache-purge
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_CACHE_PURGE_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Get the cloudflare-r2 secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/cloudflare-r2
-          parse-json-secrets: true
-
-      - name: Configure AWS credentials for the github-app-liquibase secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-github-app-liquibase-6
-          aws-region: us-east-1
+          group: cloudflare-r2
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_CLOUDFLARE_R2_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-cloudflare-r2-2
 
       - name: Get the github-app-liquibase secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/github-app-liquibase
-          parse-json-secrets: true
-
-      - name: Configure AWS credentials for the gpg-signing secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-gpg-signing-3
-          aws-region: us-east-1
+          group: github-app-liquibase
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-github-app-liquibase-6
 
       - name: Get the gpg-signing secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/gpg-signing
-          parse-json-secrets: true
-
-      - name: Configure AWS credentials for the liquibot-github-pat secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-liquibot-github-pat-7
-          aws-region: us-east-1
+          group: gpg-signing
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_GPG_SIGNING_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-gpg-signing-3
 
       - name: Get the liquibot-github-pat secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/liquibot-github-pat
-          parse-json-secrets: true
-
-      - name: Configure AWS credentials for the sdkman secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-sdkman
-          aws-region: us-east-1
+          group: liquibot-github-pat
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-liquibot-github-pat-7
 
       - name: Get the sdkman secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/sdkman
-          parse-json-secrets: true
+          group: sdkman
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_SDKMAN_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Get GitHub App token
         id: get-token
@@ -302,18 +260,18 @@ jobs:
 
           mkdir -p $PWD/.github/src/$PACKAGE_NAME/deb/control
           mkdir -p $PWD/.github/src/$PACKAGE_NAME/main/archive
-          curl -o $PWD/.github/src/$PACKAGE_NAME/deb/control/control https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/control
-          curl -o $PWD/.github/src/$PACKAGE_NAME/deb/control/postinst https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/postinst
-          curl -o $PWD/.github/src/$PACKAGE_NAME/deb/control/postrm https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/postrm
-          curl -o $PWD/.github/src/$PACKAGE_NAME/main/archive/$PACKAGE_NAME-env.sh https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/main/archive/${SRC_DIR}-env.sh
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/src/$PACKAGE_NAME/deb/control/control https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/control
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/src/$PACKAGE_NAME/deb/control/postinst https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/postinst
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/src/$PACKAGE_NAME/deb/control/postrm https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/deb/control/postrm
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/src/$PACKAGE_NAME/main/archive/$PACKAGE_NAME-env.sh https://raw.githubusercontent.com/liquibase/build-logic/main/src/${SRC_DIR}/main/archive/${SRC_DIR}-env.sh
 
           # Download appropriate pom.xml based on distribution
           if [ "$DISTRIBUTION" = "liquibase-secure" ]; then
-            curl -o $PWD/.github/package-deb-pom.xml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/package-deb-pom-secure.xml
+            curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/package-deb-pom.xml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/package-deb-pom-secure.xml
           else
-            curl -o $PWD/.github/package-deb-pom.xml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/package-deb-pom.xml
+            curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/package-deb-pom.xml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/package-deb-pom.xml
           fi
-          curl -o $PWD/.github/sign_artifact.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/sign_artifact.sh
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/sign_artifact.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/sign_artifact.sh
           chmod +x $PWD/.github/sign_artifact.sh
 
       - name: Convert escaped newlines and set GPG key
@@ -494,7 +452,7 @@ jobs:
             sleep 10
           done
           if [ -z "$purged" ]; then
-            echo "::error::Cloudflare cache purge failed, so the edge may keep serving stale apt metadata against the new InRelease and apt update will break for customers (TECHOPS-1114). Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-api."
+            echo "::error::Cloudflare cache purge failed, so the edge may keep serving stale apt metadata against the new InRelease and apt update will break for customers (TECHOPS-1114). Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-cache-purge."
             exit 1
           fi
 
@@ -829,7 +787,11 @@ jobs:
           R2_SECRET: ${{ env.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ env.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
-          sudo apt-get install -y libcurl4-openssl-dev libbz2-dev libxml2-dev libssl-dev zlib1g-dev pkg-config libglib2.0-dev liblzma-dev libsqlite0-dev libsqlite3-dev librpm-dev libzstd-dev python3 cmake
+          # TECHOPS-1769: the build of createrepo_c from source that used to be here stopped at
+          # cmake (no Doxygen on the runner) and fell back to this package, so the distro
+          # createrepo_c (0.17.0 on ubuntu-22.04) is what has been generating the index. The
+          # flags used below were tested against that version.
+          sudo apt-get install -y createrepo-c
 
           # Get absolute path to the signed RPM file
           SIGNED_RPM_PATH="$(pwd)/$RPM_FILENAME"
@@ -848,38 +810,9 @@ jobs:
             echo "✗ WARNING: RPM may not be properly signed"
           fi
 
-          mkdir -p createrepo_folder
-          cd createrepo_folder
-          git clone https://github.com/rpm-software-management/createrepo_c
-          cd createrepo_c
-          mkdir -p build
-          cd build
-          # Modified CMake command with additional flags to properly disable documentation
-          cmake .. -DWITH_ZCHUNK=NO -DWITH_LIBMODULEMD=NO -DENABLE_DRPM=NO -DENABLE_PYTHON=NO -DENABLE_DOCS=NO -DDISABLE_DOCUMENTATION_TARGET=ON || echo "CMake configuration failed but continuing..."
-          make -j || echo "Build failed but continuing..."
-
-          # Check if createrepo_c was built, otherwise try to find system createrepo
-          if [ -f src/createrepo_c ]; then
-            cp src/createrepo_c /opt/createrepo
-          elif command -v createrepo_c &> /dev/null; then
-            echo "Using system createrepo_c instead"
-            ln -sf "$(command -v createrepo_c)" /opt/createrepo
-          elif command -v createrepo &> /dev/null; then
-            echo "Using system createrepo instead"
-            ln -sf "$(command -v createrepo)" /opt/createrepo
-          else
-            echo "Installing createrepo-c from package manager as fallback"
-            sudo apt-get install -y createrepo-c
-            ln -sf "$(command -v createrepo_c)" /opt/createrepo
-          fi
-
-          # Return to workspace root
-          cd $GITHUB_WORKSPACE
-
           # Create YUM repository directory structure
-          mkdir -p yum/noarch
+          mkdir -p yum/noarch yum-published/repodata
 
-          # Download existing RPMs from R2 (excluding the current version to avoid conflicts).
           # TECHOPS-818: yum repo now lives in R2 (repo-liquibase-com) — read-modify-write
           # of the yum metadata over the S3 API.
           # configure-aws-credentials (OIDC) exported AWS_SESSION_TOKEN into the job
@@ -887,26 +820,44 @@ jobs:
           # legacy alias) for every R2 S3-API call in this step. The dry-run S3 step
           # is separate and keeps the token. (same fix as analytics-config#33)
           unset AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-          echo "Downloading existing RPMs from R2..."
+          echo "Listing existing RPMs in R2..."
           # Capture the listing first: piping `aws s3 ls` straight into `while` masks an ls
-          # failure (the pipeline's exit status is `while`'s), which would leave yum/noarch/
-          # empty and make the later `sync --delete` wipe the live repo. Capture + count, and
-          # download in the current shell (here-string, not a pipe subshell) so EXPECTED_RPMS
-          # survives for the pre-delete guard below.
+          # failure (the pipeline's exit status is `while`'s), which would leave the package
+          # list empty and publish an index that drops every other RPM. Capture + count, and
+          # loop in the current shell (here-string, not a pipe subshell) so EXPECTED_RPMS
+          # survives for the guard below.
           if ! RAW_LS=$(AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
               aws s3 ls s3://repo-liquibase-com/yum/noarch/ --endpoint-url "$R2_ENDPOINT"); then
-            echo "ERROR: failed to list existing RPMs from R2; aborting before the destructive sync --delete."
+            echo "ERROR: failed to list existing RPMs from R2; aborting before publishing anything."
             exit 1
           fi
           # An empty listing (new/empty repo) is legitimate; grep returning no matches is fine.
           REMOTE_RPMS=$(printf '%s\n' "$RAW_LS" | grep -E '\.rpm$' | awk '{print $4}' || true)
+
+          # TECHOPS-1769: the published index (about 100 KB) already describes the RPMs in
+          # the bucket, so fetch it instead of every RPM; createrepo_c copies their entries
+          # from it below. At the 6.0.3 release the RPMs were 39 downloads (2 minutes) and
+          # another minute of createrepo reading them again.
+          echo "Downloading the published repository metadata from R2..."
+          AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
+            aws s3 cp s3://repo-liquibase-com/yum/noarch/repodata yum-published/repodata --recursive --endpoint-url "$R2_ENDPOINT"
+          # the primary.xml the published repomd.xml points to; the file stays empty when the
+          # repo has no index yet, and then every RPM is downloaded as before
+          PUBLISHED_PRIMARY=$(grep -oE '[0-9a-f]+-primary\.xml\.gz' yum-published/repodata/repomd.xml 2>/dev/null || true)
+          zcat "yum-published/repodata/$PUBLISHED_PRIMARY" > yum-published/primary.xml 2>/dev/null || true
+
           EXPECTED_RPMS=0
+          : > yum-pkglist.txt
           while read -r rpm; do
             [ -z "$rpm" ] && continue
             # Skip if it's the same version we're uploading
             if [[ "$rpm" != "$RPM_FILENAME" ]]; then
-              AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
-                aws s3 cp "s3://repo-liquibase-com/yum/noarch/$rpm" yum/noarch/ --endpoint-url "$R2_ENDPOINT"
+              echo "$rpm" >> yum-pkglist.txt
+              # download only an RPM the published index does not describe
+              if ! grep -qF "<location href=\"$rpm\"/>" yum-published/primary.xml; then
+                AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
+                  aws s3 cp "s3://repo-liquibase-com/yum/noarch/$rpm" yum/noarch/ --endpoint-url "$R2_ENDPOINT"
+              fi
               EXPECTED_RPMS=$((EXPECTED_RPMS + 1))
             fi
           done <<< "$REMOTE_RPMS"
@@ -928,23 +879,35 @@ jobs:
 
           # Generate repository metadata with the signed RPM
           echo "Generating repository metadata..."
-          /opt/createrepo -dp yum/noarch
+          # 1. Index every RPM that is already in the bucket. An entry the published index
+          #    has is copied from it as it is (--skip-stat: that file is not on this runner);
+          #    an RPM it does not describe was downloaded above and is read from disk.
+          #    Skipped when there is no other RPM: given an empty list createrepo_c indexes
+          #    the whole directory instead, which holds the RPM from this run.
+          if [ -s yum-pkglist.txt ]; then
+            createrepo_c -dp --update --skip-stat --update-md-path yum-published --pkglist yum-pkglist.txt yum/noarch
+          fi
+          # 2. Add the RPM from this run. A pass of its own, so that a re-publish of the same
+          #    file name is read from disk and does not reuse the entry of the copy it replaces.
+          echo "$RPM_FILENAME" >> yum-pkglist.txt
+          createrepo_c -dp --update --skip-stat --pkglist yum-pkglist.txt yum/noarch
 
           # Sign the repository metadata
           echo "Signing repository metadata..."
           GPG_KEY_ID=$(gpg --list-secret-keys --keyid-format LONG | grep "sec" | head -1 | sed 's/.*\/\([A-F0-9]\{16\}\).*/\1/')
           gpg --batch --pinentry-mode loopback --passphrase "$GPG_PASS" --detach-sign --armor -u "$GPG_KEY_ID" yum/noarch/repodata/repomd.xml
 
-          # Guard: every pre-existing remote RPM must be present locally, otherwise the
-          # metadata generated above would silently drop packages from the public index.
+          # Guard: the new index must list every RPM that is in the bucket plus the one from
+          # this run. createrepo_c only warns and carries on when it can neither copy an
+          # entry nor read the file, which would silently drop packages from the public index.
           # Abort rather than publish a repo that loses packages.
-          DOWNLOADED_RPMS=$(find yum/noarch -maxdepth 1 -name '*.rpm' ! -name "$RPM_FILENAME" | wc -l | tr -d ' ')
-          if [ "$DOWNLOADED_RPMS" -ne "$EXPECTED_RPMS" ]; then
-            echo "ERROR: expected $EXPECTED_RPMS existing RPMs from R2 but only $DOWNLOADED_RPMS are present locally;"
+          INDEXED_RPMS=$(zcat yum/noarch/repodata/*-primary.xml.gz | grep -c '<package type="rpm">' || true)
+          if [ "$INDEXED_RPMS" -ne "$((EXPECTED_RPMS + 1))" ]; then
+            echo "ERROR: the new index lists $INDEXED_RPMS RPMs, expected the $EXPECTED_RPMS in R2 plus $RPM_FILENAME;"
             echo "refusing to publish metadata that would drop live RPMs from the yum repo."
             exit 1
           fi
-          echo "Verified $DOWNLOADED_RPMS/$EXPECTED_RPMS existing RPMs present locally."
+          echo "Verified the new index lists the $EXPECTED_RPMS existing RPMs plus $RPM_FILENAME."
 
           # TECHOPS-1095: never `aws s3 sync --delete` the yum tree. On 2026-08-12 that
           # sync uploaded repodata/repomd.xml and then deleted it again within the same
@@ -1034,7 +997,7 @@ jobs:
             sleep 10
           done
           if [ -z "$purged" ]; then
-            echo "::error::Cloudflare cache purge failed, so the edge may keep serving a stale yum index (TECHOPS-1114). Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-api."
+            echo "::error::Cloudflare cache purge failed, so the edge may keep serving a stale yum index (TECHOPS-1114). Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-cache-purge."
             exit 1
           fi
 
@@ -1134,7 +1097,8 @@ jobs:
           R2_SECRET: ${{ env.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ env.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
-          sudo apt-get install -y libcurl4-openssl-dev libbz2-dev libxml2-dev libssl-dev zlib1g-dev pkg-config libglib2.0-dev liblzma-dev libsqlite0-dev libsqlite3-dev librpm-dev libzstd-dev python3 cmake
+          # TECHOPS-1769: the distro createrepo_c, as in the production step.
+          sudo apt-get install -y createrepo-c
 
           # Get absolute path to the signed RPM file
           SIGNED_RPM_PATH="$(pwd)/$RPM_FILENAME"
@@ -1153,62 +1117,50 @@ jobs:
             echo "✗ WARNING: RPM may not be properly signed"
           fi
 
-          mkdir -p createrepo_folder
-          cd createrepo_folder
-          git clone https://github.com/rpm-software-management/createrepo_c
-          cd createrepo_c
-          mkdir -p build
-          cd build
-          # Modified CMake command with additional flags to properly disable documentation
-          cmake .. -DWITH_ZCHUNK=NO -DWITH_LIBMODULEMD=NO -DENABLE_DRPM=NO -DENABLE_PYTHON=NO -DENABLE_DOCS=NO -DDISABLE_DOCUMENTATION_TARGET=ON || echo "CMake configuration failed but continuing..."
-          make -j || echo "Build failed but continuing..."
-
-          # Check if createrepo_c was built, otherwise try to find system createrepo
-          if [ -f src/createrepo_c ]; then
-            cp src/createrepo_c /opt/createrepo
-          elif command -v createrepo_c &> /dev/null; then
-            echo "Using system createrepo_c instead"
-            ln -sf "$(command -v createrepo_c)" /opt/createrepo
-          elif command -v createrepo &> /dev/null; then
-            echo "Using system createrepo instead"
-            ln -sf "$(command -v createrepo)" /opt/createrepo
-          else
-            echo "Installing createrepo-c from package manager as fallback"
-            sudo apt-get install -y createrepo-c
-            ln -sf "$(command -v createrepo_c)" /opt/createrepo
-          fi
-
-          # Return to workspace root
-          cd $GITHUB_WORKSPACE
-
           # Create YUM repository directory structure
-          mkdir -p yum/noarch
+          mkdir -p yum/noarch yum-published/repodata
 
           # TECHOPS-929: the dry-run yum repo now lives in R2 (repo-liquibase-com-dry-run).
           # configure-aws-credentials (OIDC) exported AWS_SESSION_TOKEN into the job
           # env; R2 rejects a request carrying a session token, so drop it and the
           # legacy alias before talking to R2.
           unset AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-          echo "Downloading existing RPMs from R2..."
+          echo "Listing existing RPMs in R2..."
           # Capture the listing first: piping `aws s3 ls` straight into `while` masks an ls
-          # failure (the pipeline's exit status is `while`'s), which would leave yum/noarch/
-          # empty and make the later sync wipe the dry-run repo. Capture + count, and
-          # download in the current shell (here-string, not a pipe subshell) so EXPECTED_RPMS
-          # survives for the pre-delete guard below. (same fix as the production step)
+          # failure (the pipeline's exit status is `while`'s), which would leave the package
+          # list empty and publish an index that drops every other RPM. Capture + count, and
+          # loop in the current shell (here-string, not a pipe subshell) so EXPECTED_RPMS
+          # survives for the guard below. (same fix as the production step)
           if ! RAW_LS=$(AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
               aws s3 ls s3://repo-liquibase-com-dry-run/yum/noarch/ --endpoint-url "$R2_ENDPOINT"); then
-            echo "ERROR: failed to list existing RPMs from R2; aborting before the destructive sync."
+            echo "ERROR: failed to list existing RPMs from R2; aborting before publishing anything."
             exit 1
           fi
           # An empty listing (new/empty repo) is legitimate; grep returning no matches is fine.
           REMOTE_RPMS=$(printf '%s\n' "$RAW_LS" | grep -E '\.rpm$' | awk '{print $4}' || true)
+
+          # TECHOPS-1769: fetch the published index instead of every RPM it describes, and
+          # let createrepo_c copy their entries from it (same as the production step).
+          echo "Downloading the published repository metadata from R2..."
+          AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
+            aws s3 cp s3://repo-liquibase-com-dry-run/yum/noarch/repodata yum-published/repodata --recursive --endpoint-url "$R2_ENDPOINT"
+          # the primary.xml the published repomd.xml points to; the file stays empty when the
+          # repo has no index yet, and then every RPM is downloaded as before
+          PUBLISHED_PRIMARY=$(grep -oE '[0-9a-f]+-primary\.xml\.gz' yum-published/repodata/repomd.xml 2>/dev/null || true)
+          zcat "yum-published/repodata/$PUBLISHED_PRIMARY" > yum-published/primary.xml 2>/dev/null || true
+
           EXPECTED_RPMS=0
+          : > yum-pkglist.txt
           while read -r rpm; do
             [ -z "$rpm" ] && continue
             # Skip if it's the same version we're uploading
             if [[ "$rpm" != "$RPM_FILENAME" ]]; then
-              AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
-                aws s3 cp "s3://repo-liquibase-com-dry-run/yum/noarch/$rpm" yum/noarch/ --endpoint-url "$R2_ENDPOINT"
+              echo "$rpm" >> yum-pkglist.txt
+              # download only an RPM the published index does not describe
+              if ! grep -qF "<location href=\"$rpm\"/>" yum-published/primary.xml; then
+                AWS_ACCESS_KEY_ID="$R2_AKID" AWS_SECRET_ACCESS_KEY="$R2_SECRET" \
+                  aws s3 cp "s3://repo-liquibase-com-dry-run/yum/noarch/$rpm" yum/noarch/ --endpoint-url "$R2_ENDPOINT"
+              fi
               EXPECTED_RPMS=$((EXPECTED_RPMS + 1))
             fi
           done <<< "$REMOTE_RPMS"
@@ -1230,23 +1182,35 @@ jobs:
 
           # Generate repository metadata with the signed RPM
           echo "Generating repository metadata..."
-          /opt/createrepo -dp yum/noarch
+          # 1. Index every RPM that is already in the bucket. An entry the published index
+          #    has is copied from it as it is (--skip-stat: that file is not on this runner);
+          #    an RPM it does not describe was downloaded above and is read from disk.
+          #    Skipped when there is no other RPM: given an empty list createrepo_c indexes
+          #    the whole directory instead, which holds the RPM from this run.
+          if [ -s yum-pkglist.txt ]; then
+            createrepo_c -dp --update --skip-stat --update-md-path yum-published --pkglist yum-pkglist.txt yum/noarch
+          fi
+          # 2. Add the RPM from this run. A pass of its own, so that a re-publish of the same
+          #    file name is read from disk and does not reuse the entry of the copy it replaces.
+          echo "$RPM_FILENAME" >> yum-pkglist.txt
+          createrepo_c -dp --update --skip-stat --pkglist yum-pkglist.txt yum/noarch
 
           # Sign the repository metadata
           echo "Signing repository metadata..."
           GPG_KEY_ID=$(gpg --list-secret-keys --keyid-format LONG | grep "sec" | head -1 | sed 's/.*\/\([A-F0-9]\{16\}\).*/\1/')
           gpg --batch --pinentry-mode loopback --passphrase "$GPG_PASS" --detach-sign --armor -u "$GPG_KEY_ID" yum/noarch/repodata/repomd.xml
 
-          # Guard: every pre-existing remote RPM must be present locally, otherwise the
-          # metadata generated above would silently drop packages from the dry-run index.
+          # Guard: the new index must list every RPM that is in the bucket plus the one from
+          # this run. createrepo_c only warns and carries on when it can neither copy an
+          # entry nor read the file, which would silently drop packages from the dry-run index.
           # Abort rather than publish a repo that loses packages.
-          DOWNLOADED_RPMS=$(find yum/noarch -maxdepth 1 -name '*.rpm' ! -name "$RPM_FILENAME" | wc -l | tr -d ' ')
-          if [ "$DOWNLOADED_RPMS" -ne "$EXPECTED_RPMS" ]; then
-            echo "ERROR: expected $EXPECTED_RPMS existing RPMs from R2 but only $DOWNLOADED_RPMS are present locally;"
+          INDEXED_RPMS=$(zcat yum/noarch/repodata/*-primary.xml.gz | grep -c '<package type="rpm">' || true)
+          if [ "$INDEXED_RPMS" -ne "$((EXPECTED_RPMS + 1))" ]; then
+            echo "ERROR: the new index lists $INDEXED_RPMS RPMs, expected the $EXPECTED_RPMS in R2 plus $RPM_FILENAME;"
             echo "refusing to publish metadata that would drop live RPMs from the dry-run yum repo."
             exit 1
           fi
-          echo "Verified $DOWNLOADED_RPMS/$EXPECTED_RPMS existing RPMs present locally."
+          echo "Verified the new index lists the $EXPECTED_RPMS existing RPMs plus $RPM_FILENAME."
 
           # TECHOPS-1095: never `aws s3 sync --delete` the yum tree. On 2026-08-12 that
           # sync uploaded repodata/repomd.xml and then deleted it again within the same
@@ -1468,7 +1432,7 @@ jobs:
             done
             # Not fatal on its own: the resolvability gate below is the check that matters,
             # and it fails the job if the edge is still wrong.
-            echo "::warning::Cloudflare cache purge failed for $ZIP_FILENAME. Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-api."
+            echo "::warning::Cloudflare cache purge failed for $ZIP_FILENAME. Check CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-cache-purge."
             return 1
           }
 
@@ -1494,7 +1458,7 @@ jobs:
           done
           rm -f /tmp/sdkman-probe.zip
           if [ -z "$resolved" ]; then
-            echo "::error::$WEB_URL$ZIP_FILENAME does not serve the zip that was just uploaded, so SDKMAN would reject the release with 'URL cannot be resolved' (TECHOPS-1137). Check the R2 upload and CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-api."
+            echo "::error::$WEB_URL$ZIP_FILENAME does not serve the zip that was just uploaded, so SDKMAN would reject the release with 'URL cannot be resolved' (TECHOPS-1137). Check the R2 upload and CLOUDFLARE_CACHE_PURGE_TOKEN in /vault/grouped/cloudflare-cache-purge."
             exit 1
           fi
 
@@ -1596,18 +1560,13 @@ jobs:
     needs: [upload_packages]
     if: ${{ inputs.distribution != 'liquibase-secure' && inputs.dry_run == false }}
     steps:
-      - name: Configure AWS credentials for the github-app-liquibase secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-github-app-liquibase-6
-          aws-region: us-east-1
-
       - name: Get the github-app-liquibase secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/github-app-liquibase
-          parse-json-secrets: true
+          group: github-app-liquibase
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_GITHUB_APP_LIQUIBASE_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-github-app-liquibase-6
 
       - name: Get GitHub App token
         id: get-token
@@ -1662,8 +1621,9 @@ jobs:
 
   upload_windows_package:
     needs: validate-version
-    if: ${{ inputs.distribution == 'liquibase' }}
-    uses: liquibase/liquibase-chocolatey/.github/workflows/deploy-package.yml@f7a85fe3cab9f1f2b923ee5b411428e5e5a99dc6 # main
+    # Only these callers hold the role secrets the deploy files read.
+    if: ${{ inputs.distribution == 'liquibase' && contains(fromJSON('["liquibase/liquibase", "liquibase/liquibase-pro"]'), github.repository) }}
+    uses: liquibase/liquibase-chocolatey/.github/workflows/deploy-package.yml@1eb0775735835ec496f965736886f0dc847c750c # main
     secrets: inherit
     with:
       version: ${{ inputs.version }}
@@ -1684,8 +1644,9 @@ jobs:
 
   upload_ansible_role:
     needs: validate-version
-    if: ${{ inputs.distribution == 'liquibase' }}
-    uses: liquibase/liquibase-ansible/.github/workflows/deploy-role.yml@597c80909383def411d978f83857baf6cfc55cdd # main
+    # Only these callers hold the role secrets the deploy files read.
+    if: ${{ inputs.distribution == 'liquibase' && contains(fromJSON('["liquibase/liquibase", "liquibase/liquibase-pro"]'), github.repository) }}
+    uses: liquibase/liquibase-ansible/.github/workflows/deploy-role.yml@1f9f602d59b3a58e7426da4dc0dbd60dae3bebd9 # main
     secrets: inherit
     with:
       version: ${{ inputs.version }}
@@ -1694,8 +1655,9 @@ jobs:
 
   upload_secure_ansible_role:
     needs: validate-version
-    if: ${{ inputs.distribution == 'liquibase-secure' }}
-    uses: liquibase/liquibase-secure-ansible/.github/workflows/deploy-role.yml@ab4b873b63df315d57c93d243f11e3aff21bb9fa # main
+    # Only these callers hold the role secrets the deploy files read.
+    if: ${{ inputs.distribution == 'liquibase-secure' && contains(fromJSON('["liquibase/liquibase", "liquibase/liquibase-pro"]'), github.repository) }}
+    uses: liquibase/liquibase-secure-ansible/.github/workflows/deploy-role.yml@8c15d9d5771e6109e4a403ed08993a2cb43ad1c3 # main
     secrets: inherit
     with:
       version: ${{ inputs.version }}

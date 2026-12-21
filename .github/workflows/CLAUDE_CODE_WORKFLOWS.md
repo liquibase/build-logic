@@ -138,20 +138,71 @@ jobs:
 - Identifies over-mocking, missing assertions, and async anti-patterns
 - Silent pass (no comment) when no issues are found
 
+### 4. `claude-code-review-aw.lock.yml` - PR Code Review on gh-aw (pilot)
+
+The same review as `claude-code-review.yml`, run on [GitHub Agentic Workflows](https://github.com/github/gh-aw) (gh-aw) v1.2.2 so the whole agent sits behind gh-aw's network firewall. It is a pilot: it runs next to `claude-code-review.yml` in one repo, and the results decide whether the other Claude workflows move to gh-aw.
+
+How it differs from `claude-code-review.yml`:
+
+- The agent job is read-only: no shell, no file edits (`tools.bash: []`, `tools.edit: false`), and no project or local Claude settings (`--setting-sources user`), so hooks in a PR's `.claude/settings.json` never run. It records its review as gh-aw safe outputs, and a separate job, with the write permissions, posts them after a Haiku 5.5 security check on the output. The check fails closed.
+- The agent's network is limited to gh-aw's `defaults`. GitHub reads go through gh-aw's read-only GitHub MCP server.
+- The review is always a `COMMENT` (`allowed-events: [COMMENT]`): it can never approve or request changes.
+- Comments are posted by `github-actions[bot]`, not `claude[bot]`. The previous summary is collapsed by gh-aw (`hide-older-comments`); older inline findings are not collapsed.
+- The model is fixed to `claude-haiku-5-5` (gh-aw needs an exact model ID). There is no `allowed_bots` input, so bot-authored PRs (Dependabot included) get no review from this workflow.
+- gh-aw queues agent jobs one at a time per caller repo, and a run takes about 5 minutes instead of 1 because of its extra jobs. A failed run is only a red check: gh-aw's failure and incomplete-run issues are turned off.
+
+Edit `claude-code-review-aw.md`, then run `gh aw compile .github/workflows/claude-code-review-aw.md` with gh-aw v1.2.2 and commit the `.md`, the `.lock.yml` and `.github/aw/actions-lock.json` together. `gh-aw-lockfile-check.yml` fails a PR whose lock does not match. actionlint 1.7.x reports errors on the generated lock for keys GitHub supports but actionlint does not know yet (`cache-mode`, `concurrency.queue`, `job.workflow_ref`, `job.workflow_sha`); lint the hand-written workflows and ignore those on the lock. `inlined-imports: true` keeps the prompt inside the lock, so a run never reads it from the caller's repo.
+
+**Usage:** the caller grants the same permissions as for `claude-code-review.yml` and calls the lock file:
+
+```yaml
+# .github/workflows/claude-code-review-aw.yml
+name: Claude Code Review (gh-aw pilot)
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+  checks: read
+  statuses: read
+
+# One review per PR at a time: a newer push cancels the older run, which could otherwise
+# post its review after the newer one, anchored to lines that have since changed.
+concurrency:
+  group: claude-review-aw-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  claude-review-aw:
+    if: ${{ !endsWith(github.actor, '[bot]') }}
+    uses: liquibase/build-logic/.github/workflows/claude-code-review-aw.lock.yml@main
+```
+
+Before the agent starts, gh-aw checks that the user who triggered the run has `admin`, `maintain` or `write` on the repo. That is the actor of the event, not the PR author: when someone else pushes to a PR, their permission decides whether it is reviewed.
+
+**Authentication:** its own federation rule, because gh-aw sends a workspace ID. Same service account as the other three workflows. The rule (`build-logic-claude-review-aw`) accepts only `claude-code-review-aw.lock.yml` at `refs/heads/main`, called from the `liquibase` org (`438548`). Both the agent and the security check exchange a token under it. To test from a branch, follow "Testing changes to these workflows" below, with a test rule that lists `claude-code-review-aw.lock.yml` at your branch. Put its ID in both `engine.auth.federation-rule-id` and `safe-outputs.threat-detection.engine.auth.federation-rule-id` in `claude-code-review-aw.md`, recompile, and point the test caller at the lock on your branch. Before merging, put the production ID back in both places and recompile.
+
+Do not call the pilot with `secrets: inherit`: the lock accepts optional `GH_AW_GITHUB_TOKEN` and `GH_AW_GITHUB_MCP_SERVER_TOKEN` secrets, and gh-aw would use an inherited one instead of the read-only `github.token`.
+
 ## Requirements
 
 ### Authentication: workload identity federation
 
-The workflows authenticate to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions), not a stored API key. `claude-code-action` exchanges the job's GitHub OIDC token for a short-lived Claude API token. Nothing is read from AWS Secrets Manager and the workflows use no secrets, so `secrets: inherit` is not needed (existing callers that pass it are unaffected).
+The three `claude-code-action` workflows (1-3) authenticate to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions), not a stored API key. `claude-code-action` exchanges the job's GitHub OIDC token for a short-lived Claude API token. Nothing is read from AWS Secrets Manager and the workflows use no secrets, so `secrets: inherit` is not needed (existing callers that pass it are unaffected). The gh-aw pilot (4) has its own rule; see its **Authentication** paragraph.
 
 The federation rule in the Claude Console (**Settings → Workload identity**) accepts a token only when both of these hold:
 
-- `job_workflow_ref` is one of the three workflows in this directory at `refs/heads/main`.
+- `job_workflow_ref` is one of those three workflows at `refs/heads/main`.
 - `repository_owner_id` is the `liquibase` org (`438548`) or the `Datical` org (`1992825`). build-logic is public, so any repository on GitHub can call these workflows; this claim is what limits the rule to our callers. The numeric ID is used because it survives an org rename.
 
 The rule lists only `refs/heads/main`. A caller that pins a branch, tag or SHA instead of `@main` gets `401 Authentication failed`. The reason for any denied exchange is on the Console's authentication history page.
 
-The rule is bound to one workspace: create it with `workspace_id`, not `applies_to_all_workspaces`. The workflows send no workspace ID, so a rule enabled in more than one workspace fails every exchange with `workspace_id_required`.
+The rule is bound to one workspace: create it with `workspace_id`, not `applies_to_all_workspaces`. These three workflows send no workspace ID, so a rule enabled in more than one workspace fails every exchange with `workspace_id_required`.
 
 ### Testing changes to these workflows
 
@@ -166,7 +217,7 @@ A caller pointed at a feature branch gets `401` from the production rule. Do not
 
 ## Permissions
 
-All three workflows require the following permissions:
+All four workflows require the following permissions:
 - `contents: read` - Read repository code
 - `pull-requests: write` - Comment on PRs
 - `issues: write` - Comment on issues, and collapse a review workflow's own stale comments

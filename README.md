@@ -58,6 +58,8 @@ If inputs are not provided, `'[8, 11, 17, 18]'` and `'["ubuntu-latest", "windows
 Since TECHOPS-1296 no workflow here reads the `/vault/liquibase` or `/vault/devops` blobs. A job assumes one role per credential it needs and reads only that credential's grouped secret, `/vault/grouped/<group>`.
 
 - The role ARN is composed from the org secret `VAULT_AWS_ACCOUNT_ID`; callers keep `secrets: inherit` and change nothing.
+- `package.yml` is the exception: its Chocolatey and Ansible jobs call deploy workflows that read the role ARNs from the caller's `VAULT_GROUPED_CHOCOLATEY_ROLE_ARN`, `VAULT_GROUPED_ANSIBLE_ROLE_ARN` and `VAULT_GROUPED_GITHUB_APP_LIQUIBASE_ROLE_ARN` secrets.
+  Those jobs run only when the caller is liquibase/liquibase or liquibase/liquibase-pro, which hold the secrets and are in those groups' trust.
 - Pin `liquibase/build-logic/...@main`. A tag or sha cannot assume the roles.
 - A key read through `env.` must come from a group the job requests, or it resolves to an empty string. Add the group's read when you add a key.
 
@@ -85,7 +87,7 @@ To reduce Dependabot noise and centralize SHA management, this repo provides **c
 | `checkout` | `actions/checkout` | `uses: liquibase/build-logic/.github/actions/checkout@main` |
 | `setup-java` | `actions/setup-java` | `uses: liquibase/build-logic/.github/actions/setup-java@main` |
 | `configure-aws-credentials` | `aws-actions/configure-aws-credentials` | `uses: liquibase/build-logic/.github/actions/configure-aws-credentials@main` |
-| `setup-aws-vault` | grouped vault role + one `/vault/grouped/<group>` read | `uses: liquibase/build-logic/.github/actions/setup-aws-vault@<commit-sha> # main` with `group` and either `role-arn` (repo secret `VAULT_GROUPED_<GROUP>_ROLE_ARN`) or `aws-account-id`; optional `keys` exports only those keys, under the names a whole-group read gives them. The role's credentials and `AWS_REGION`/`AWS_DEFAULT_REGION` are not left in the job env. `keys` runs bash, `aws`, `jq` and `openssl` inside the job's container; the whole-group read needs none of them |
+| `setup-aws-vault` | grouped vault role + one `/vault/grouped/<group>` read | `uses: liquibase/build-logic/.github/actions/setup-aws-vault@<commit-sha> # main` with `group` and either `role-arn` (repo secret `VAULT_GROUPED_<GROUP>_ROLE_ARN`) or `aws-account-id`; optional `caller-role-arn` (caller repo secret `VAULT_GROUPED_<GROUP>_BUILD_LOGIC_ROLE_ARN`, TECHOPS-1300) is tried first and falls back to the group role with a warning; optional `keys` exports only those keys, under the names a whole-group read gives them. The role's credentials and `AWS_REGION`/`AWS_DEFAULT_REGION` are not left in the job env. `keys` runs bash, `aws`, `jq` and `openssl` inside the job's container; the whole-group read needs none of them |
 | `setup-google-credentials` | Google Cloud credentials | `uses: liquibase/build-logic/.github/actions/setup-google-credentials@main` |
 | `claude-wif` | Claude API auth through workload identity federation, for jobs that run `claude` or an Anthropic SDK directly (no API key). See the requirements at the top of its `action.yml` | `uses: liquibase/build-logic/.github/actions/claude-wif@<commit-sha> # main` (liquibase org repos must pin actions to a full commit SHA) |
 
@@ -290,6 +292,14 @@ build-logic/scripts/vulnerability-scanning/extract-nested-deps.sh \
   --scope=python-only
 ```
 
+## Jira: Advance ticket to Ready for Test
+
+`jira-advance-to-ready-for-test.yml` ([TECHOPS-1875](https://datical.atlassian.net/browse/TECHOPS-1875)) is the forward half of `jira-bounce-to-development.yml`. A ticket of `project_keys` (default `NTT`) moves from Code Review to Ready for Test, assigned to its Tester, once every open PR naming it in `repositories` (required, a comma-separated list of the caller owner's repositories) is approved (`reviewDecision == APPROVED`, or at least one approval where the base branch requires no review; no changes requested), green (every check run and commit status on the head commit success, neutral or skipped, no workflow still running) and conflict-free. Otherwise one status comment on the ticket says why, edited in place. A ticket in Ready for Test that stops passing (a failing check, a lost approval, a conflict, a draft, or new commits: a PR head liquibot has not named in its move, status or regression comment) gets one comment per state and is never moved back; when a person moved it, its status comment is rewritten to say it is in Ready for Test. `dry_run` (default `true`) comments and never transitions or assigns.
+
+- Events: `workflow_run`, `schedule`, `workflow_dispatch` (optional `ticket`, from the caller's default branch only). PR events reach it through a permission-less trigger workflow in the caller whose completion fires `workflow_run`, so the job never runs with a pull-request OIDC subject. No checkout.
+- Vault: `docs-agent-jira` (liquibot) and `github-app-liquibase`, through the caller roles; the installation token covers `repositories` with read access to pull requests, checks and statuses.
+- Callers: liquibase-platform (with the hourly sweep of Code Review and Ready for Test tickets) and liquibase-pro. `project_keys` takes Jira project keys only (a letter, then letters, digits or `_`). Tests: `node --test scripts/jira-ready-for-test/tests/*.test.mjs`.
+
 ## Release Notes Aggregation
 
 The `release-notes-aggregate.yml` workflow walks every Done Jira ticket in a Fix Version, extracts the `## Release note` H2 block from each ticket's description, and renders a paste-ready markdown release notes block plus a seven-bucket completeness report. Logic lives in `scripts/release-notes/` (Python CLI, stdlib only, 70 pytest tests). Per [TECHOPS-498](https://datical.atlassian.net/browse/TECHOPS-498).
@@ -373,6 +383,12 @@ Every run prints a seven-bucket report; the three mutually-exclusive count bucke
 ### Security
 
 Every user-controllable input (`inputs.version`, `inputs.release_tag`, event payload fields) is consumed via env vars in `run:` blocks. Never interpolated directly into shell. Follows the [GitHub workflow-injection guide](https://github.blog/security/vulnerability-research/how-to-catch-github-actions-workflow-injections-before-attackers-do/).
+
+## Jira: tickets in Ready to Merge
+
+`jira-ready-to-merge-tickets.yml` ([TECHOPS-1872](https://datical.atlassian.net/browse/TECHOPS-1872)) reads, as the liquibot account, the tickets of one project in Ready to Merge and returns them as the `tickets` output (fields in the file's header). It never writes to Jira. liquibase-platform's `ready-to-merge-reminder.yml` calls it for NTT and posts the daily reminder; the rules live there.
+
+Callers pass `project_key` (required: the status is shared by several projects) and the secrets `VAULT_AWS_ACCOUNT_ID` and `VAULT_GROUPED_DOCS_AGENT_JIRA_BUILD_LOGIC_ROLE_ARN`. The vault trusts this file (from build-logic `main`) only for callers listed in `docs-agent-jira`'s caller shards (liquibase-infrastructure `vault-manager/grouped-secrets.json`), so a new caller needs an entry there first. The shard admits the caller from any branch; the workflow itself refuses any caller ref but `main`, and refuses a caller whose default branch is not `main`.
 
 ## Requirements
 

@@ -8,6 +8,10 @@ inputs:
     description: 'Full ARN of the group role, normally the caller repo secret VAULT_GROUPED_<GROUP>_ROLE_ARN. Wins over aws-account-id and role.'
     required: false
     default: ''
+  caller-role-arn:
+    description: 'Caller role for this group, normally the caller repo secret VAULT_GROUPED_<GROUP>_BUILD_LOGIC_ROLE_ARN (TECHOPS-1300). Tried first; if IAM refuses it, the action warns and assumes the role below instead.'
+    required: false
+    default: ''
   aws-account-id:
     description: 'Account that holds the vault, normally the org secret VAULT_AWS_ACCOUNT_ID. Needed when role-arn is empty.'
     required: false
@@ -36,8 +40,27 @@ runs:
         exit 1
 
     # Credentials and region stay out of the job env. Not a boundary: a job with id-token: write can assume the role itself.
+    # The caller role goes first; a refusal means a caller and file pair the infrastructure scan missed.
+    - name: Configure AWS credentials for ${{ inputs.group }} (caller role)
+      id: caller-creds
+      if: inputs.caller-role-arn != ''
+      continue-on-error: true
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ inputs.caller-role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+        output-credentials: true
+        output-env-credentials: false
+        retry-max-attempts: 1
+
+    - name: Fall back from the caller role for ${{ inputs.group }}
+      if: steps.caller-creds.outcome == 'failure'
+      shell: bash
+      run: echo "::warning::The caller role for ${{ inputs.group }} refused ${{ github.repository }}; using the group role. Report the repo and workflow in TECHOPS-1300."
+
     - name: Configure AWS credentials for ${{ inputs.group }}
       id: creds
+      if: steps.caller-creds.outcome != 'success'
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:
         role-to-assume: ${{ inputs.role-arn != '' && inputs.role-arn || format('arn:aws:iam::{0}:role/{1}', inputs.aws-account-id, inputs.role != '' && inputs.role || format('vault-grouped-{0}', inputs.group)) }}
@@ -52,9 +75,9 @@ runs:
         # get-secrets builds its client from AWS_DEFAULT_REGION.
         AWS_REGION: ${{ inputs.aws-region }}
         AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
-        AWS_ACCESS_KEY_ID: ${{ steps.creds.outputs.aws-access-key-id }}
-        AWS_SECRET_ACCESS_KEY: ${{ steps.creds.outputs.aws-secret-access-key }}
-        AWS_SESSION_TOKEN: ${{ steps.creds.outputs.aws-session-token }}
+        AWS_ACCESS_KEY_ID: ${{ steps.caller-creds.outputs.aws-access-key-id || steps.creds.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.caller-creds.outputs.aws-secret-access-key || steps.creds.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.caller-creds.outputs.aws-session-token || steps.creds.outputs.aws-session-token }}
       with:
         secret-ids: |
           ,/vault/grouped/${{ inputs.group }}
@@ -70,9 +93,9 @@ runs:
         SETUP_AWS_VAULT_KEYS: ${{ inputs.keys }}
         AWS_REGION: ${{ inputs.aws-region }}
         AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
-        AWS_ACCESS_KEY_ID: ${{ steps.creds.outputs.aws-access-key-id }}
-        AWS_SECRET_ACCESS_KEY: ${{ steps.creds.outputs.aws-secret-access-key }}
-        AWS_SESSION_TOKEN: ${{ steps.creds.outputs.aws-session-token }}
+        AWS_ACCESS_KEY_ID: ${{ steps.caller-creds.outputs.aws-access-key-id || steps.creds.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.caller-creds.outputs.aws-secret-access-key || steps.creds.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.caller-creds.outputs.aws-session-token || steps.creds.outputs.aws-session-token }}
         # Git Bash on Windows would rewrite /vault/... into a Windows path.
         MSYS_NO_PATHCONV: '1'
         SETUP_AWS_VAULT_JQ: |

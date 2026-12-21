@@ -37,23 +37,17 @@ jobs:
           ref: ${{ github.ref }}
           fetch-depth: 0
 
-      - name: Configure AWS credentials for the fossa secret
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.VAULT_AWS_ACCOUNT_ID }}:role/vault-grouped-fossa
-          aws-region: us-east-1
-
       - name: Get the fossa secret from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/grouped/fossa
-          parse-json-secrets: true
+          group: fossa
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_FOSSA_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Get Fossa Configuration
         if: ${{ inputs.check_ai_generated_code }}
         run: |
-          curl -o $PWD/.github/.fossa.yml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/.fossa.yml
+          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/.fossa.yml https://raw.githubusercontent.com/liquibase/build-logic/main/.github/.fossa.yml
 
       - name: Install FOSSA CLI
         run: |

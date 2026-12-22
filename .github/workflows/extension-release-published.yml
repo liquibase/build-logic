@@ -97,21 +97,6 @@ jobs:
         with:
           gpm-token: ${{ env.LIQUIBOT_PAT_GPM_ACCESS }}
 
-      - name: Configure Git
-        run: |
-          git config user.name "liquibase-workflows[bot]"
-          git config user.email "1241802+liquibase-workflows[bot]@users.noreply.github.com"
-
-      - name: Build release artifacts
-        working-directory: ${{ inputs.artifactPath }}
-        id: build-release-artifacts
-        continue-on-error: true
-        env:
-          RELEASE_VERSION: ${{ github.event.inputs.liquibaseVersion }}
-        run: |
-          mvn -B release:clean release:prepare -Darguments="-Dmaven.javadoc.skip=true -Dmaven.test.skipTests=true -Dmaven.test.skip=true -Dmaven.deploy.skip=true" -DcheckModificationExcludeList=** -DignoreSnapshots=true -DreleaseVersion=$RELEASE_VERSION -DpushChanges=false
-          git reset HEAD~ --hard
-
       - name: Get build-logic ref
         id: build-logic-ref
         env:

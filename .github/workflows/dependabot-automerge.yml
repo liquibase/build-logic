@@ -9,6 +9,11 @@ on:
         description: 'GitHub App token with bypass permissions (optional - falls back to GITHUB_TOKEN)'
         required: false
         type: string
+      no-automerge-minor:
+        description: 'Comma or newline separated dependency name prefixes whose minor updates are left for a manual merge (patch updates still merge)'
+        required: false
+        type: string
+        default: ''
 
 jobs:
   dependabot:
@@ -29,16 +34,74 @@ jobs:
         # Use 'dependabot/fetch-metadata' to fetch the metadata about the update
         uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2.5.0
 
-      - name: Approve patch and minor updates
-        # Conditional statement to run the steps only when the update type is a patch or minor
-        if: ${{steps.dependabot-metadata.outputs.update-type == 'version-update:semver-patch' || steps.dependabot-metadata.outputs.update-type == 'version-update:semver-minor'}}
+      - name: Decide whether to merge
+        id: decide
+        env:
+          UPDATE_TYPE: ${{ steps.dependabot-metadata.outputs.update-type }}
+          DEPENDENCY_NAMES: ${{ steps.dependabot-metadata.outputs.dependency-names }}
+          NO_AUTOMERGE_MINOR: ${{ inputs.no-automerge-minor }}
+        run: |
+          set -euo pipefail
+
+          # Split a comma or newline separated list into trimmed, non-empty lines
+          split_list() {
+            printf '%s\n' "$1" | tr ',' '\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d'
+          }
+
+          names=$(split_list "$DEPENDENCY_NAMES")
+          merge=false
+          reason=""
+
+          # liquibase/build-logic is pinned by commit SHA, so its updates report either no update type
+          # or a meaningless semver-major: they are recognised by the dependency names instead
+          only_build_logic=false
+          if [[ -n "$names" ]]; then
+            only_build_logic=true
+            while IFS= read -r name; do
+              if [[ "$name" != "liquibase/build-logic" && "$name" != liquibase/build-logic/* ]]; then
+                only_build_logic=false
+              fi
+            done <<< "$names"
+          fi
+
+          if [[ "$only_build_logic" == true ]]; then
+            merge=true
+          elif [[ "$UPDATE_TYPE" == "version-update:semver-patch" ]]; then
+            merge=true
+          elif [[ "$UPDATE_TYPE" == "version-update:semver-minor" ]]; then
+            merge=true
+            while IFS= read -r prefix; do
+              while IFS= read -r name; do
+                if [[ "$name" == "$prefix"* ]]; then
+                  merge=false
+                  echo "Minor update of $name is left for a manual merge (matches $prefix)"
+                fi
+              done <<< "$names"
+            done < <(split_list "$NO_AUTOMERGE_MINOR")
+          fi
+
+          if [[ "$merge" == true ]]; then
+            if [[ "$only_build_logic" == true ]]; then
+              reason="it only updates liquibase/build-logic"
+            else
+              reason="it includes a patch or minor update"
+            fi
+          fi
+
+          echo "merge=$merge" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "update-type=$UPDATE_TYPE merge=$merge"
+
+      - name: Approve and merge
+        if: ${{ steps.decide.outputs.merge == 'true' }}
         run: |
           # Command to merge the PR
           gh pr merge --auto --squash "$PR_URL"
           # Command to approve the PR with a custom message
-          gh pr review $PR_URL --approve -b "I'm **approving** this pull request because **it includes a patch or minor update**"
+          gh pr review "$PR_URL" --approve -b "I'm **approving** this pull request because **$REASON**"
         env:
           # The URL of the PR to be merged and approved
           PR_URL: ${{github.event.pull_request.html_url}}
+          REASON: ${{ steps.decide.outputs.reason }}
           # Use GitHub App token if provided, otherwise fall back to default GITHUB_TOKEN
           GITHUB_TOKEN: ${{ inputs.github-token || secrets.GITHUB_TOKEN }}

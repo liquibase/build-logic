@@ -139,7 +139,7 @@ Please review the below table of reusable workflows and their descriptions:
 | `build-extension-jar.yml`               | Builds and deploys extension JARs to GitHub Package Manager                                                             |
 | `cleanup-individual-artifacts.yml`      | Cleans up individual OS-specific artifacts across multiple operating systems                                            |
 | `create-release.yml`                    | Runs Release Drafter to auto create draft release notes                                                                 |
-| `dependabot-automerge.yml` | Automatically merges Dependabot PRs for minor and patch updates                                                                      |
+| `dependabot-automerge.yml`              | Automatically merges Dependabot PRs for minor and patch updates and for `liquibase/build-logic` updates. `no-automerge-minor` lists dependency name prefixes (e.g. a Maven `groupId`) whose minor updates are not merged |
 | `fossa_ai.yml`                          | Runs FOSSA Scan for AI Generated Code                                                                                   |
 | `ephemeral-cloud-infra.yml`             | Creates/Destroys test automation cloud infrastructure                                                                   |
 | `extension-attach-artifact-release.yml` | Attaches a tested artifact to the draft release. Receives a `zip` input to upload generated zip files                   |

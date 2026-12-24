@@ -273,6 +273,9 @@ jobs:
     name: Attach Artifact to Release
     needs: [build-multi-architecture, combineJars]
     runs-on: ubuntu-latest
+    # A dry run signs with a throwaway key, so it stays out of the caller's `release` environment (TECHOPS-1589).
+    environment:
+      name: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
     concurrency:
       # Scoped to the repo, not github.ref: for pull_request events github.ref is refs/pull/<N>/merge, which differs per PR,
       # so it never serialized concurrent PR merges against the single shared draft release (see TECHOPS-830).
@@ -285,7 +288,23 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      - name: Create a throwaway signing key (dry-run)
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          gpg --batch --pinentry-mode loopback --passphrase dry-run --quick-gen-key "dry run <dry-run@example.invalid>" rsa3072 sign never
+          {
+            echo "GPG_SECRET<<KEY_EOF"
+            gpg --batch --pinentry-mode loopback --passphrase dry-run --armor --export-secret-keys
+            echo "KEY_EOF"
+            echo "GPG_PASSPHRASE=dry-run"
+          } >> "$GITHUB_ENV"
+          gpgconf --kill all
+          rm -rf "$GNUPGHOME"
+
       - name: Get the gpg-signing secret from vault
+        if: ${{ inputs.dry_run != true }}
         uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
           group: gpg-signing

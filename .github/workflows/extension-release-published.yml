@@ -54,19 +54,36 @@ permissions:
   actions: read # required by "Get build-logic ref" to read referenced_workflows via the Actions API
 
 jobs:
+  # Runs after `release`, so a rejected publish opens no version bump PR.
   maven-release:
+    needs: release
     uses: liquibase/build-logic/.github/workflows/extension-release-prepare.yml@main
-    if: inputs.deployToMavenCentral == true && inputs.tag == ''
+    if: ${{ !cancelled() && inputs.deployToMavenCentral == true && inputs.tag == '' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     secrets: inherit
     with:
       javaBuildVersion: ${{ inputs.javaBuildVersion }}
 
   release:
-    if: always() && inputs.deployToMavenCentral == true && (needs.maven-release.result == 'success' || needs.maven-release.result == 'skipped')
+    # A manual run without a tag only prepares a version, so there is nothing to publish.
+    if: ${{ inputs.deployToMavenCentral == true && (inputs.tag != '' || github.event_name == 'release') }}
     runs-on: ubuntu-latest
-    needs: maven-release
+    # Runs in the caller's `release` environment (TECHOPS-1589).
+    environment: release
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # A draft published before its attach run finished still holds the previous build.
+      - name: Check the assets are not older than the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          committed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .commit.committer.date)
+          built=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[].created_at] | max // ""')
+          if [[ -z "$built" || "$built" < "$committed" ]]; then
+            echo "::error::The assets of $TAG (newest: ${built:-none}) are older than its commit ($committed). Return the release to draft, let the attach run for that commit finish, then publish again."
+            exit 1
+          fi
 
       - name: Get the liquibot-github-pat secret from vault
         uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main

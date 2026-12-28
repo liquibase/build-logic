@@ -58,32 +58,39 @@ jobs:
   maven-release:
     needs: release
     uses: liquibase/build-logic/.github/workflows/extension-release-prepare.yml@main
-    if: ${{ !cancelled() && inputs.deployToMavenCentral == true && inputs.tag == '' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.deployToMavenCentral == true && inputs.dry_run != true && inputs.tag == '' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     secrets: inherit
     with:
       javaBuildVersion: ${{ inputs.javaBuildVersion }}
 
   release:
     # A manual run without a tag only prepares a version, so there is nothing to publish.
-    if: ${{ inputs.deployToMavenCentral == true && (inputs.tag != '' || github.event_name == 'release') }}
+    if: ${{ inputs.deployToMavenCentral == true && inputs.dry_run != true && (inputs.tag != '' || github.event_name == 'release') }}
     runs-on: ubuntu-latest
     # Runs in the caller's `release` environment (TECHOPS-1589).
     environment: release
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      # A draft published before its attach run finished still holds the previous build.
-      - name: Check the assets are not older than the tag
+      # A draft published before its attach run finished still holds another commit's build.
+      - name: Check the assets were built from the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          EVENT: ${{ github.event_name }}
         run: |
-          committed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .commit.committer.date)
-          built=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[].created_at] | max // ""')
-          if [[ -z "$built" || "$built" < "$committed" ]]; then
-            echo "::error::The assets of $TAG (newest: ${built:-none}) are older than its commit ($committed). Return the release to draft, let the attach run for that commit finish, then publish again."
-            exit 1
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name')
+          if grep -qx "built-commit-$commit.txt" <<< "$assets"; then
+            exit 0
           fi
+          # Releases built before the marker have none, so a manual run may still publish them.
+          if [[ "$EVENT" != "release" ]] && ! grep -q '^built-commit-' <<< "$assets"; then
+            echo "::warning::$TAG has no built-commit marker. Publishing its assets as they are."
+            exit 0
+          fi
+          echo "::error::The assets of $TAG were not built from its commit $commit. If its attach run is still going, wait and re-run this job. If main is still at that commit, return the release to draft, run the attach workflow on main, then publish again. Otherwise release a new version."
+          exit 1
 
       - name: Get the liquibot-github-pat secret from vault
         uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main

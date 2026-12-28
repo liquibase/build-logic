@@ -288,6 +288,10 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # Read before the build adds local commits.
+      - name: Note the commit being built
+        run: echo "BUILT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       - name: Create a throwaway signing key (dry-run)
         if: ${{ inputs.dry_run == true }}
         run: |
@@ -667,6 +671,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSET_NAME_PREFIX: "${{ env.artifact_id }}-"
           ASSET_DIR: ./target
+
+      # Last step, so only a complete set of assets carries it. extension-release-published requires it.
+      - name: Mark the draft with the built commit
+        if: ${{ inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: text/plain" --data-binary "$BUILT_SHA" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=built-commit-$BUILT_SHA.txt"
 
   notify-failure:
     name: Notify Slack on Release Artifact Failure

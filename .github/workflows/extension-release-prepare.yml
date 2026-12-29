@@ -24,6 +24,8 @@ jobs:
   prepare-release:
     name: Prepare release
     runs-on: ubuntu-latest
+    # Runs the caller's code with the GitHub App key, so it uses the caller's `release` environment (TECHOPS-1589).
+    environment: release
 
     steps:
       - name: Get the github-app-liquibase secret from vault

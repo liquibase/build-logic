@@ -266,32 +266,29 @@ jobs:
       artifact_id: ${{needs.build-multi-architecture.outputs.artifact_id}}
       artifact_version: ${{needs.build-multi-architecture.outputs.artifact_version}}
 
-  attach-to-release:
+  build-release:
     # Only run for pushes/dispatches, or PRs that actually merged - a closed-without-merge PR (e.g. Dependabot's PR rejected/superseded) has nothing to release.
     # A merged fork PR gets no secrets; the push to main attaches the artifact instead.
     if: ${{ always() && !contains(needs.*.result, 'failure') && (github.event_name != 'pull_request' || github.event.pull_request.merged == true) && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
-    name: Attach Artifact to Release
+    name: Build Release Artifacts
     needs: [build-multi-architecture, combineJars]
     runs-on: ubuntu-latest
-    concurrency:
-      # Scoped to the repo, not github.ref: for pull_request events github.ref is refs/pull/<N>/merge, which differs per PR,
-      # so it never serialized concurrent PR merges against the single shared draft release (see TECHOPS-830).
-      group: attach-artifact-release-${{ github.repository }}
-      cancel-in-progress: false
-      queue: max
+    # Runs without approval, so it gets no write access to the draft release (TECHOPS-1589).
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    outputs:
+      artifact_id: ${{ steps.get-artifact-id.outputs.artifact_id }}
+      version: ${{ steps.resolve-version.outputs.version }}
+      built_sha: ${{ steps.built-commit.outputs.sha }}
     steps:
-      - run: sleep 30
-        if: ${{ inputs.dry_run == false }}
-
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Get the gpg-signing secret from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
-        with:
-          group: gpg-signing
-          caller-role-arn: ${{ secrets.VAULT_GROUPED_GPG_SIGNING_BUILD_LOGIC_ROLE_ARN }}
-          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
-          role: vault-grouped-gpg-signing-2
+      # Read before the build adds local commits.
+      - name: Note the commit being built
+        id: built-commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Get the liquibot-github-pat secret from vault
         uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
@@ -314,15 +311,6 @@ jobs:
         with:
           gpm-token: ${{ env.LIQUIBOT_PAT_GPM_ACCESS }}
 
-      - name: Get Reusable Script Files
-        run: |
-          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/get_draft_release.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/get_draft_release.sh
-          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/sign_artifact.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/sign_artifact.sh
-          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/upload_asset.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/upload_asset.sh
-          chmod +x $PWD/.github/get_draft_release.sh
-          chmod +x $PWD/.github/sign_artifact.sh
-          chmod +x $PWD/.github/upload_asset.sh
-
       - name: Configure Git
         run: |
           git config user.name "liquibase-workflows[bot]"
@@ -341,56 +329,7 @@ jobs:
           else
             artifact_id=$(mvn help:evaluate "-Dexpression=project.artifactId" -q -DforceStdout)
           fi
-          echo "artifact_id=$artifact_id" >> $GITHUB_ENV
-
-      - name: Get latest draft release ID
-        if: ${{ inputs.dry_run == false }}
-        id: get-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          RESPONSE=$(curl -sf -X GET -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100") || {
-            echo "::error::Failed to fetch releases from GitHub API"
-            exit 1
-          }
-          LATEST_DRAFT_RELEASE=$(echo "$RESPONSE" | jq -r 'map(select(.draft == true)) | .[0].id // empty')
-          echo "Latest Draft Release ID: $LATEST_DRAFT_RELEASE"
-          echo "RELEASE_ID=$LATEST_DRAFT_RELEASE" >> $GITHUB_ENV
-
-      - name: Verify draft release exists
-        if: ${{ inputs.dry_run == false }}
-        run: |
-          if [ -z "$RELEASE_ID" ]; then
-            echo "::error::No draft release found in the repository. Please create a draft release before running this workflow."
-            exit 1
-          fi
-
-      - name: Delete existing release assets
-        if: ${{ env.RELEASE_ID != '' && env.RELEASE_ID != null && inputs.dry_run == false }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          RESPONSE=$(curl -sf -X GET -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets") || {
-            echo "::error::Failed to fetch release assets"
-            exit 1
-          }
-          ARTIFACTS=$(echo "$RESPONSE" | jq -r '.[].id')
-          if [ -n "$ARTIFACTS" ]; then
-            echo "Deleting existing release assets to prevent stale artifacts..."
-            for artifact_id in $ARTIFACTS; do
-              HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$artifact_id")
-              if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
-                echo "Deleted artifact ID: $artifact_id"
-              else
-                echo "::error::Failed to delete artifact ID: $artifact_id (HTTP $HTTP_STATUS)"
-                exit 1
-              fi
-            done
-          else
-            echo "No existing artifacts to delete"
-          fi
+          echo "artifact_id=$artifact_id" >> $GITHUB_OUTPUT
 
       - name: Build release artifacts
         if: ${{ inputs.combineJars == false && inputs.dry_run == false }}
@@ -501,11 +440,139 @@ jobs:
         run: |
           if [ -n "$BUILD_JOB_VERSION" ]; then
             echo "Using version from build-multi-architecture job: $BUILD_JOB_VERSION"
-            echo "RELEASE_VERSION=$BUILD_JOB_VERSION" >> $GITHUB_ENV
+            echo "version=$BUILD_JOB_VERSION" >> $GITHUB_OUTPUT
           else
             VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
             echo "Using version from pom.xml: $VERSION"
-            echo "RELEASE_VERSION=$VERSION" >> $GITHUB_ENV
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Save the release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: release-build
+          path: |
+            ${{ inputs.artifactPath }}/**/target/*.jar
+            ${{ inputs.artifactPath }}/**/target/*.pom
+            target/*.zip
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  attach-to-release:
+    if: ${{ !cancelled() && needs.build-release.result == 'success' }}
+    name: Attach Artifact to Release
+    needs: [build-release]
+    runs-on: ubuntu-latest
+    # A dry run signs with a throwaway key, so it stays out of the caller's `release` environment (TECHOPS-1589).
+    environment:
+      name: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    concurrency:
+      # Scoped to the repo, not github.ref: for pull_request events github.ref is refs/pull/<N>/merge, which differs per PR,
+      # so it never serialized concurrent PR merges against the single shared draft release (see TECHOPS-830).
+      group: attach-artifact-release-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
+    env:
+      artifact_id: ${{ needs.build-release.outputs.artifact_id }}
+      RELEASE_VERSION: ${{ needs.build-release.outputs.version }}
+      BUILT_SHA: ${{ needs.build-release.outputs.built_sha }}
+    steps:
+      - run: sleep 30
+        if: ${{ inputs.dry_run == false }}
+
+      - name: Get the release files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-build
+
+      # These come from the build job, which runs the extension's own code.
+      - name: Check the build outputs
+        run: |
+          [[ "$artifact_id" =~ ^[A-Za-z0-9._-]+$ && "$RELEASE_VERSION" =~ ^[A-Za-z0-9._-]+$ && "$BUILT_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Unexpected artifact ID, version or commit from the build job"
+            exit 1
+          }
+
+      - name: Create a throwaway signing key (dry-run)
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          gpg --batch --pinentry-mode loopback --passphrase dry-run --quick-gen-key "dry run <dry-run@example.invalid>" rsa3072 sign never
+          {
+            echo "GPG_SECRET<<KEY_EOF"
+            gpg --batch --pinentry-mode loopback --passphrase dry-run --armor --export-secret-keys
+            echo "KEY_EOF"
+            echo "GPG_PASSPHRASE=dry-run"
+          } >> "$GITHUB_ENV"
+          gpgconf --kill all
+          rm -rf "$GNUPGHOME"
+
+      - name: Get the gpg-signing secret from vault
+        if: ${{ inputs.dry_run != true }}
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: gpg-signing
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_GPG_SIGNING_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-gpg-signing-2
+
+      - name: Get Reusable Script Files
+        run: |
+          mkdir -p "$RUNNER_TEMP/scripts"
+          for script in get_draft_release.sh sign_artifact.sh upload_asset.sh upload_zip.sh; do
+            curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/scripts/$script" "https://raw.githubusercontent.com/liquibase/build-logic/main/.github/$script"
+            chmod +x "$RUNNER_TEMP/scripts/$script"
+          done
+
+      - name: Get latest draft release ID
+        if: ${{ inputs.dry_run == false }}
+        id: get-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          RESPONSE=$(curl -sf -X GET -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100") || {
+            echo "::error::Failed to fetch releases from GitHub API"
+            exit 1
+          }
+          LATEST_DRAFT_RELEASE=$(echo "$RESPONSE" | jq -r 'map(select(.draft == true)) | .[0].id // empty')
+          echo "Latest Draft Release ID: $LATEST_DRAFT_RELEASE"
+          echo "RELEASE_ID=$LATEST_DRAFT_RELEASE" >> $GITHUB_ENV
+
+      - name: Verify draft release exists
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          if [ -z "$RELEASE_ID" ]; then
+            echo "::error::No draft release found in the repository. Please create a draft release before running this workflow."
+            exit 1
+          fi
+
+      - name: Delete existing release assets
+        if: ${{ env.RELEASE_ID != '' && env.RELEASE_ID != null && inputs.dry_run == false }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          RESPONSE=$(curl -sf -X GET -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets") || {
+            echo "::error::Failed to fetch release assets"
+            exit 1
+          }
+          ARTIFACTS=$(echo "$RESPONSE" | jq -r '.[].id')
+          if [ -n "$ARTIFACTS" ]; then
+            echo "Deleting existing release assets to prevent stale artifacts..."
+            for artifact_id in $ARTIFACTS; do
+              HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$artifact_id")
+              if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+                echo "Deleted artifact ID: $artifact_id"
+              else
+                echo "::error::Failed to delete artifact ID: $artifact_id (HTTP $HTTP_STATUS)"
+                exit 1
+              fi
+            done
+          else
+            echo "No existing artifacts to delete"
           fi
 
       - name: Convert escaped newlines and set GPG key
@@ -531,9 +598,6 @@ jobs:
           gpg_private_key: ${{ env.GPG_KEY_CONTENT }}
           passphrase: ${{ env.GPG_PASSPHRASE }}
 
-      - name: Set root directory variable
-        run: echo "REPO_ROOT=$(git rev-parse --show-toplevel)" >> $GITHUB_ENV
-
       - name: Sign Files for Draft Release
         if: ${{ inputs.dry_run == false }}
         working-directory: ${{ inputs.artifactPath }}
@@ -546,15 +610,15 @@ jobs:
           # Discover every JAR Maven produced — mirrors upload_asset.sh exclusion list;
           # keep both in sync when adding exclusion patterns.
           shopt -s nullglob
-          for jar in "$REPO_ROOT/$ARTIFACT_PATH/target/$artifact_id-${version}"*.jar; do
+          for jar in "$GITHUB_WORKSPACE/$ARTIFACT_PATH/target/$artifact_id-${version}"*.jar; do
             case "$(basename "$jar")" in
               *-tests.jar|*-test-sources.jar|original-*.jar|*.jar.original) continue ;;
             esac
-            "$REPO_ROOT/.github/sign_artifact.sh" "$jar"
+            "$RUNNER_TEMP/scripts/sign_artifact.sh" "$jar"
           done
           shopt -u nullglob
           # Sign the POM explicitly — it is not a *.jar but must always be signed.
-          "$REPO_ROOT/.github/sign_artifact.sh" "$REPO_ROOT/$ARTIFACT_PATH/target/$artifact_id-${version}.pom"
+          "$RUNNER_TEMP/scripts/sign_artifact.sh" "$GITHUB_WORKSPACE/$ARTIFACT_PATH/target/$artifact_id-${version}.pom"
 
       - name: Sign Files for Draft Release (dry-run)
         if: ${{ inputs.dry_run == true }}
@@ -568,15 +632,15 @@ jobs:
           # Intentionally identical to the publish path above — keep in sync.
           # Exclusion patterns mirror upload_asset.sh; see that file for rationale.
           shopt -s nullglob
-          for jar in "$REPO_ROOT/$ARTIFACT_PATH/target/$artifact_id-${version}"*.jar; do
+          for jar in "$GITHUB_WORKSPACE/$ARTIFACT_PATH/target/$artifact_id-${version}"*.jar; do
             case "$(basename "$jar")" in
               *-tests.jar|*-test-sources.jar|original-*.jar|*.jar.original) continue ;;
             esac
-            "$REPO_ROOT/.github/sign_artifact.sh" "$jar"
+            "$RUNNER_TEMP/scripts/sign_artifact.sh" "$jar"
           done
           shopt -u nullglob
           # Sign the POM explicitly — it is not a *.jar but must always be signed.
-          "$REPO_ROOT/.github/sign_artifact.sh" "$REPO_ROOT/$ARTIFACT_PATH/target/$artifact_id-${version}.pom"
+          "$RUNNER_TEMP/scripts/sign_artifact.sh" "$GITHUB_WORKSPACE/$ARTIFACT_PATH/target/$artifact_id-${version}.pom"
 
       - name: Set draft release title
         if: ${{ inputs.dry_run == false }}
@@ -602,7 +666,7 @@ jobs:
         run: |
           version=$RELEASE_VERSION
           export ASSET_NAME_PREFIX="${ASSET_NAME_PREFIX_VAR}-"
-          $REPO_ROOT/.github/upload_asset.sh $version
+          $RUNNER_TEMP/scripts/upload_asset.sh $version
 
       - name: Set artifact path
         id: set-artifact-path
@@ -634,24 +698,27 @@ jobs:
           draft: true
           files: /tmp/release-artifacts/*
 
-      - name: Get upload_zip.sh Script File
-        if: inputs.zip == 'true'
-        run: |
-          curl -fsSL --retry 3 --retry-all-errors -o $PWD/.github/upload_zip.sh https://raw.githubusercontent.com/liquibase/build-logic/main/.github/upload_zip.sh
-          chmod +x $PWD/.github/upload_zip.sh
-
       - name: Attach Zip File to Draft Release
         if: inputs.zip == 'true'
         id: upload-release-zip
-        run: ./.github/upload_zip.sh $RELEASE_VERSION
+        run: $RUNNER_TEMP/scripts/upload_zip.sh $RELEASE_VERSION
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSET_NAME_PREFIX: "${{ env.artifact_id }}-"
           ASSET_DIR: ./target
 
+      # Last step, so only a complete set of assets carries it. extension-release-published requires it.
+      - name: Mark the draft with the built commit
+        if: ${{ inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: text/plain" --data-binary "$BUILT_SHA" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=built-commit-$BUILT_SHA.txt"
+
   notify-failure:
     name: Notify Slack on Release Artifact Failure
-    needs: [build-multi-architecture, combineJars, attach-to-release]
+    needs: [build-multi-architecture, combineJars, build-release, attach-to-release]
     # A merged fork PR gets no secrets; the push to main attaches the artifact instead.
     if: ${{ always() && contains(needs.*.result, 'failure') && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest

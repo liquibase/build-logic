@@ -39,8 +39,15 @@ url="$api/namespaces/${DH_REPOSITORY%%/*}/repositories/${DH_REPOSITORY#*/}"
 status="$(authed -X PATCH --data-binary @"$tmp/body.json" "$url")"
 [[ "$status" = 2* ]] || fail "Docker Hub refused the update of $DH_REPOSITORY: HTTP $status, $(reason)"
 
-# Read it back: a field the endpoint ignored would still answer 200. $(...) drops trailing newlines on both sides.
-status="$(authed "$url")"
+# Read it back: a field the endpoint ignored would still answer 200. A reply can lag, so try a few times.
+# $(...) drops trailing newlines on both sides.
+for wait in 0 2 5 10; do
+  sleep "$wait"
+  status="$(authed "$url")"
+  if [ "$status" = 200 ] && [ "$(jq -r '.full_description // ""' "$tmp/reply.json")" = "$(cat "$DH_README")" ]; then
+    echo "Updated the README of $DH_REPOSITORY from $DH_README"
+    exit 0
+  fi
+done
 [ "$status" = 200 ] || fail "Could not read $DH_REPOSITORY back: HTTP $status, $(reason)"
-[ "$(jq -r '.full_description // ""' "$tmp/reply.json")" = "$(cat "$DH_README")" ] || fail "Docker Hub accepted the update, but the README of $DH_REPOSITORY does not match $DH_README"
-echo "Updated the README of $DH_REPOSITORY from $DH_README"
+fail "Docker Hub accepted the update, but the README of $DH_REPOSITORY does not match $DH_README"

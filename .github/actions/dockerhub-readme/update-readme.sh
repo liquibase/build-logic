@@ -8,7 +8,7 @@ max_short_chars=100
 
 fail() { echo "::error::$1"; exit 1; }
 
-for name in DH_USERNAME DH_PASSWORD DH_REPOSITORY DH_README; do
+for name in DH_USERNAME DH_PASSWORD DH_REPOSITORY; do
   [ -n "${!name:-}" ] || fail "dockerhub-readme: $name is empty"
 done
 [[ "$DH_REPOSITORY" =~ ^[a-z0-9_-]+/[a-z0-9._-]+$ ]] || fail "Not a namespace/name repository: $DH_REPOSITORY"
@@ -30,17 +30,17 @@ status="$(jq -n '{identifier: env.DH_USERNAME, secret: env.DH_PASSWORD}' | reque
 bearer="$(jq -r '.access_token // empty' "$tmp/reply.json")"
 [ -n "$bearer" ] || fail "Docker Hub login returned no token"
 echo "::add-mask::$bearer"
-auth() { printf 'header = "Authorization: Bearer %s"\n' "$bearer"; }
+authed() { printf 'header = "Authorization: Bearer %s"\n' "$bearer" | request -K - "$@"; }
 
 jq -n --rawfile readme "$DH_README" \
   '{full_description: $readme} + (env.DH_SHORT_DESCRIPTION // "" | if . == "" then {} else {description: .} end)' > "$tmp/body.json"
 
 url="$api/namespaces/${DH_REPOSITORY%%/*}/repositories/${DH_REPOSITORY#*/}"
-status="$(auth | request -K - -X PATCH --data-binary @"$tmp/body.json" "$url")"
+status="$(authed -X PATCH --data-binary @"$tmp/body.json" "$url")"
 [[ "$status" = 2* ]] || fail "Docker Hub refused the update of $DH_REPOSITORY: HTTP $status, $(reason)"
 
 # Read it back: a field the endpoint ignored would still answer 200. $(...) drops trailing newlines on both sides.
-status="$(auth | request -K - "$url")"
+status="$(authed "$url")"
 [ "$status" = 200 ] || fail "Could not read $DH_REPOSITORY back: HTTP $status, $(reason)"
 [ "$(jq -r '.full_description // ""' "$tmp/reply.json")" = "$(cat "$DH_README")" ] || fail "Docker Hub accepted the update, but the README of $DH_REPOSITORY does not match $DH_README"
 echo "Updated the README of $DH_REPOSITORY from $DH_README"

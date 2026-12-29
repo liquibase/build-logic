@@ -1,5 +1,6 @@
 name: 'Update Docker Hub README'
-description: 'Set the README and short description of a Docker Hub repository. Works with an organization access token, which the endpoint behind peter-evans/dockerhub-description refuses with 403 (TECHOPS-1015).'
+description: 'Set the README and short description of a Docker Hub repository. Works with organization access tokens.'
+# peter-evans/dockerhub-description calls a legacy endpoint that refuses those tokens with 403 (TECHOPS-1015).
 inputs:
   username:
     description: 'Docker Hub login name: the organization for an organization access token, the user for a personal one'

@@ -78,14 +78,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
           EVENT: ${{ github.event_name }}
+          MARKER_SINCE: '2027-01-05T00:00:00Z'
         run: |
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name')
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          assets=$(jq -r '.assets[].name' <<< "$release")
           if grep -qx "built-commit-$commit.txt" <<< "$assets"; then
             exit 0
           fi
-          # Releases built before the marker have none, so a manual run may still publish them.
-          if [[ "$EVENT" != "release" ]] && ! grep -q '^built-commit-' <<< "$assets"; then
+          # Releases published before the marker existed have none, so a manual run may still publish them.
+          published=$(jq -r '.published_at' <<< "$release")
+          if [[ "$EVENT" != "release" && "$published" < "$MARKER_SINCE" ]] && ! grep -q '^built-commit-' <<< "$assets"; then
             echo "::warning::$TAG has no built-commit marker. Publishing its assets as they are."
             exit 0
           fi

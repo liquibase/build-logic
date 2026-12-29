@@ -1,0 +1,32 @@
+name: 'Update Docker Hub README'
+description: 'Set the README and short description of a Docker Hub repository. Works with an organization access token, which the endpoint behind peter-evans/dockerhub-description refuses with 403 (TECHOPS-1015).'
+inputs:
+  username:
+    description: 'Docker Hub login name: the organization for an organization access token, the user for a personal one'
+    required: true
+  password:
+    description: 'Access token. An organization access token needs the Repository Edit scope.'
+    required: true
+  repository:
+    description: 'Docker Hub repository, as namespace/name'
+    required: true
+  readme-filepath:
+    description: 'Path to the README, relative to the workspace'
+    required: false
+    default: 'README.md'
+  short-description:
+    description: 'Short description (up to 100 characters); empty leaves the current one'
+    required: false
+    default: ''
+runs:
+  using: 'composite'
+  steps:
+    - name: Update the README of ${{ inputs.repository }}
+      shell: bash
+      env:
+        DH_USERNAME: ${{ inputs.username }}
+        DH_PASSWORD: ${{ inputs.password }}
+        DH_REPOSITORY: ${{ inputs.repository }}
+        DH_README: ${{ inputs.readme-filepath }}
+        DH_SHORT_DESCRIPTION: ${{ inputs.short-description }}
+      run: '"$GITHUB_ACTION_PATH/update-readme.sh"'

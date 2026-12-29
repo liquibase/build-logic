@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       build_logic_ref:
-        description: 'Ref for liquibase/build-logic checkout'
+        description: 'Ref of liquibase/build-logic to load the dockerhub-readme action from'
         required: false
         type: string
         default: 'main'
@@ -52,9 +52,19 @@ jobs:
           decoded_username=$(echo "$DOCKERHUB_USERNAME" | base64 -d | tr -d '\r\n')
           echo "DOCKERHUB_USERNAME_DECODED=$decoded_username" >> "$GITHUB_ENV"
 
+      - name: Checkout the README action from build-logic
+        if: ${{ !inputs.dry_run }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: liquibase/build-logic
+          ref: ${{ inputs.build_logic_ref }}
+          path: .build-logic
+          sparse-checkout: .github/actions/dockerhub-readme
+          persist-credentials: false
+
       - name: Update Docker Hub README
         if: ${{ !inputs.dry_run }}
-        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        uses: ./.build-logic/.github/actions/dockerhub-readme
         with:
           username: ${{ env.DOCKERHUB_USERNAME_DECODED }}
           password: ${{ env.DOCKERHUB_UPDATE_README }}

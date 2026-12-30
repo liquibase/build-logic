@@ -24,7 +24,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # This job checks out `pull_request.head.sha` and then loads /vault/liquibase
+      # This job checks out `pull_request.head.sha` and then loads grouped vault secrets
       # into the job environment, after which `mvn clean install` runs the checked-out
       # tree. A pom.xml is executable, so on a fork PR that is fork-controlled code
       # running with every vault credential in scope.
@@ -61,18 +61,28 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.event.after }}
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@8df5847569e6427dd6c4fb1cf565c83acfa8afa7 # v6.0.0
+      - name: Get the liquibot-github-pat secret from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          role-to-assume: ${{ secrets.LIQUIBASE_VAULT_OIDC_ROLE_ARN }}
-          aws-region: us-east-1
+          group: liquibot-github-pat
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_LIQUIBOT_GITHUB_PAT_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-liquibot-github-pat-9
 
-      - name: Get secrets from vault
-        uses: aws-actions/aws-secretsmanager-get-secrets@a9a7eb4e2f2871d30dc5b892576fde60a2ecc802 # v2.0.10
+      - name: Get the pro-license secret from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
         with:
-          secret-ids: |
-            ,/vault/liquibase
-          parse-json-secrets: true
+          group: pro-license
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_PRO_LICENSE_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
+          role: vault-grouped-pro-license-4
+
+      - name: Get the sonar secret from vault
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        with:
+          group: sonar
+          caller-role-arn: ${{ secrets.VAULT_GROUPED_SONAR_BUILD_LOGIC_ROLE_ARN }}
+          aws-account-id: ${{ secrets.VAULT_AWS_ACCOUNT_ID }}
 
       - name: Set up JDK
         uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
@@ -167,14 +177,17 @@ jobs:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           SCM_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           REPO_OWNER: ${{ github.repository_owner }}
           MAVEN_ARGS: ${{ inputs.mavenArgs }}
           LIQUIBASE_BRANCH: ${{ inputs.liquibaseBranchName }}
         run: |
           SONAR_ARGS=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          # TECHOPS-1680: key on the PR number, not the event name. liquibase-pro
+          # calls this from pull_request_target, which the old event check missed,
+          # so every PR was analysed as branch `main` (REF_NAME is the default
+          # branch there) and overwrote main's analysis and quality gate.
+          if [ -n "$PR_NUMBER" ]; then
             SONAR_ARGS="-Dsonar.pullrequest.key=$PR_NUMBER"
             SONAR_ARGS="$SONAR_ARGS -Dsonar.pullrequest.branch=$PR_HEAD_REF"
             SONAR_ARGS="$SONAR_ARGS -Dsonar.pullrequest.base=$PR_BASE_REF"

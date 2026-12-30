@@ -130,8 +130,8 @@ jobs:
           file: ${{ inputs.dockerfile_path }}
           push: true
           tags: ${{ steps.set-ghcr-ref.outputs.ghcr_image }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No layer cache: a cached `apt-get upgrade` hides published OS fixes.
+          no-cache: true
 
   # ============================================
   # VULNERABILITY SCAN (REUSABLE WORKFLOW)

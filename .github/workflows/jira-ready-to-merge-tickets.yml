@@ -92,7 +92,7 @@ jobs:
       # API, so it is read on the site URL with the classic token, as
       # jira-bounce-to-development.yml does).
       - name: Get the liquibot Jira credentials from vault
-        uses: liquibase/build-logic/.github/actions/setup-aws-vault@10bac6829e09a8236ccb166e02139c604343b46c # main
+        uses: liquibase/build-logic/.github/actions/setup-aws-vault@442ccb9dd4b95ad1c9dfc977f73ccb44e947c514 # main
         with:
           group: docs-agent-jira
           keys: DOCS_AGENT_JIRA_USER DOCS_AGENT_JIRA_API_TOKEN
